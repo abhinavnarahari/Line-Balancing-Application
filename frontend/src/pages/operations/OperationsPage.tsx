@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { LoadErrorPanel } from "../../components/common/LoadErrorPanel";
 import { Plus, Scissors, Activity, CheckCircle2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { PageHeader, RecentActivityLog } from "../../components/ui/PremiumUI";
@@ -14,6 +15,8 @@ import { OPERATIONS_TEMPLATE } from "../../utils/importTemplates";
 import { notifyMasterDataUpdated } from "../../utils/masterDataEvents";
 import { toLocalDateString } from "../../utils/date";
 import { loadFailed } from "../../components/common/GlobalErrorToaster";
+import { RowErrors } from "../../utils/importParsing";
+import { getErrorMessage } from "../../lib/api";
 
 export function OperationsPage() {
   const [operations, setOperations] = useState<Operation[]>([]);
@@ -23,9 +26,11 @@ export function OperationsPage() {
   const [selectedOperationForRating, setSelectedOperationForRating] = useState<Operation | null>(null);
   const [selectedOpForAffinity, setSelectedOpForAffinity] = useState<Operation | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadOperations = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [ops, affs] = await Promise.all([
         operationsApi.getOperations(),
@@ -33,6 +38,8 @@ export function OperationsPage() {
       ]);
       setOperations(ops);
       setAffinities(affs);
+    } catch (err) {
+      setLoadError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -57,17 +64,14 @@ export function OperationsPage() {
     };
   }, [operations]);
 
+  // Errors are shown inside the form (OperationForm's submit guard), so the dialog stays open to fix them
   const handleSubmit = async (data: Omit<Operation, "id" | "createdAt" | "updatedAt">) => {
-    try {
-      if (editingOperation) await operationsApi.updateOperation(editingOperation.id, data);
-      else await operationsApi.createOperation(data);
-      notifyMasterDataUpdated("operation");
-      await loadOperations();
-      setIsFormOpen(false);
-      setEditingOperation(null);
-    } catch (err) {
-      console.error("Failed to save operation:", err);
-    }
+    if (editingOperation) await operationsApi.updateOperation(editingOperation.id, data);
+    else await operationsApi.createOperation(data);
+    notifyMasterDataUpdated("operation");
+    await loadOperations();
+    setIsFormOpen(false);
+    setEditingOperation(null);
   };
 
   const handleEdit = (op: Operation) => {
@@ -76,9 +80,13 @@ export function OperationsPage() {
   };
 
   const handleToggleActive = async (id: string | number) => {
-    await operationsApi.toggleActive(id);
-    notifyMasterDataUpdated("operation");
-    await loadOperations();
+    try {
+      await operationsApi.toggleActive(id);
+      notifyMasterDataUpdated("operation");
+      await loadOperations();
+    } catch (err) {
+      alert(getErrorMessage(err, "Failed to change the operation's status."));
+    }
   };
 
   const handleDelete = async (id: string | number) => {
@@ -88,7 +96,7 @@ export function OperationsPage() {
       await loadOperations();
     } catch (err) {
       console.error(err);
-      alert("Failed to delete operation.");
+      alert(getErrorMessage(err, "Failed to delete operation."));
     }
   };
 
@@ -111,42 +119,90 @@ export function OperationsPage() {
   };
 
   const handleImport = async (file: File) => {
+    if (loadError) {
+      alert("The existing operations could not be loaded, so the file can't be checked against them. Press Retry first.");
+      return;
+    }
+    let data: Record<string, any>[];
     try {
-      const data = await readFromExcel<any>(file);
-      for (const row of data) {
-        const opCode = String(row["Operation Code"] ?? "").trim().toUpperCase();
-        const existing = operations.find(o => o.operationCode.toUpperCase() === opCode || o.name.toLowerCase() === String(row["Name"] || "").toLowerCase());
-        // A column left out of the file (or a blank cell) keeps the existing value on update
-        const has = (key: string) => row[key] !== undefined && row[key] !== null && String(row[key]).trim() !== "";
-        const rawSec = row["Standard SMV (sec)"] ?? row["Standard SMV (Sec)"] ?? row["Standard SMV"] ?? row["SMV (sec)"] ?? row["SMV (Sec)"] ?? row["SMV"];
-        const parsedSec = rawSec !== undefined && rawSec !== null && rawSec !== "" ? parseFloat(rawSec) : 30;
-        const validSec = !isNaN(parsedSec) && parsedSec > 0 ? parsedSec : 30;
-        const standardSmvMinutes = validSec / 60;
+      data = await readFromExcel<Record<string, any>>(file);
+    } catch (err) {
+      alert(`Could not read the file: ${getErrorMessage(err)}`);
+      return;
+    }
+    if (data.length === 0) {
+      alert("The file has no data rows.");
+      return;
+    }
 
-        const payload = {
-          operationCode: opCode,
-          name: row["Name"],
-          machineType: row["Machine Type"] || existing?.machineType || "Single Needle Lockstitch",
-          description: has("Description") ? row["Description"] : (existing?.description ?? ""),
-          standardSmv: (rawSec === undefined || rawSec === null || rawSec === "") && existing ? Number(existing.standardSmv) : standardSmvMinutes,
-          sequence: has("Sequence") ? (parseInt(row["Sequence"]) || 0) : (existing?.sequence ?? 0),
-          active: has("Status")
-            ? row["Status"] === true || String(row["Status"]).trim().toLowerCase() !== "inactive"
-            : (existing?.active ?? true)
-        };
+    // Validate every row first; existing operations are matched by Operation Code only
+    const errors = new RowErrors();
+    const seenCodes = new Map<string, number>();
+    const rows = data.map((row, i) => {
+      const opCode = String(row["Operation Code"] ?? "").trim().toUpperCase();
+      const name = String(row["Name"] ?? "").trim();
+      const existing = opCode ? operations.find(o => o.operationCode.toUpperCase() === opCode) : undefined;
+      // A column left out of the file (or a blank cell) keeps the existing value on update
+      const has = (key: string) => row[key] !== undefined && row[key] !== null && String(row[key]).trim() !== "";
+      const rawSec = row["Standard SMV (sec)"] ?? row["Standard SMV (Sec)"] ?? row["Standard SMV"] ?? row["SMV (sec)"] ?? row["SMV (Sec)"] ?? row["SMV"];
+      const smvBlank = rawSec === undefined || rawSec === null || String(rawSec).trim() === "";
+      const parsedSec = smvBlank ? NaN : Number(String(rawSec).trim());
 
+      if (!opCode) {
+        errors.add(i, "Operation Code is required");
+      } else if (seenCodes.has(opCode)) {
+        errors.add(i, `Operation Code ${opCode} is repeated (also on row ${seenCodes.get(opCode)! + 2})`);
+      } else {
+        seenCodes.set(opCode, i);
+      }
+      if (!name && !existing) errors.add(i, "Name is required for a new operation");
+      if (name) {
+        const clash = operations.find(o => o.name.trim().toLowerCase() === name.toLowerCase() && o.operationCode.toUpperCase() !== opCode);
+        if (clash) errors.add(i, `Name "${name}" already belongs to operation ${clash.operationCode}`);
+      }
+      if (smvBlank) {
+        if (!existing) errors.add(i, "Standard SMV (sec) is required for a new operation");
+      } else if (!isFinite(parsedSec) || parsedSec <= 0) {
+        errors.add(i, `Standard SMV (sec) must be a positive number (got "${rawSec}")`);
+      }
+      if (has("Sequence") && !/^-?\d+$/.test(String(row["Sequence"]).trim())) {
+        errors.add(i, `Sequence must be a whole number (got "${row["Sequence"]}")`);
+      }
+
+      const payload = {
+        operationCode: opCode,
+        name: name || existing?.name || "",
+        machineType: row["Machine Type"] || existing?.machineType || "Single Needle Lockstitch",
+        description: has("Description") ? row["Description"] : (existing?.description ?? ""),
+        standardSmv: smvBlank && existing ? Number(existing.standardSmv) : parsedSec / 60,
+        sequence: has("Sequence") ? (parseInt(row["Sequence"]) || 0) : (existing?.sequence ?? 0),
+        active: has("Status")
+          ? row["Status"] === true || String(row["Status"]).trim().toLowerCase() !== "inactive"
+          : (existing?.active ?? true)
+      };
+      return { existing, payload };
+    });
+    if (!errors.ok) {
+      alert(`Nothing was imported. Fix these rows and try again:\n\n${errors.summary()}`);
+      return;
+    }
+
+    let imported = 0;
+    try {
+      for (const { existing, payload } of rows) {
         if (existing) {
           await operationsApi.updateOperation(existing.id, payload);
         } else {
           await operationsApi.createOperation(payload);
         }
+        imported++;
       }
+      alert(`${imported} operations imported successfully.`);
+    } catch (err) {
+      alert(`Imported ${imported} of ${rows.length} operations, then stopped at row ${imported + 2}: ${getErrorMessage(err)}`);
+    } finally {
       notifyMasterDataUpdated("operation");
       await loadOperations();
-      alert("Operations imported successfully!");
-    } catch (err) {
-      console.error(err);
-      alert("Failed to import operations. Please verify Excel headers.");
     }
   };
 
@@ -267,7 +323,8 @@ export function OperationsPage() {
       />
 
       {/* ── Data Grid ─────────────────────────────────────────────── */}
-      <OperationList
+      {loadError && <LoadErrorPanel what="operations" message={loadError} onRetry={loadOperations} />}
+      {!loadError && <OperationList
         operations={operations}
         affinities={affinities}
         onEdit={handleEdit}
@@ -276,7 +333,7 @@ export function OperationsPage() {
         onViewRating={(op) => setSelectedOperationForRating(op)}
         onManageAffinities={(op) => setSelectedOpForAffinity(op)}
         loading={loading}
-      />
+      />}
     
       {/* ── Activity History ──────────────────────────────────────── */}
       <RecentActivityLog entityType="OPERATION" />

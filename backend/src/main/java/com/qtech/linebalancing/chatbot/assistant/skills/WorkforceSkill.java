@@ -102,7 +102,7 @@ public class WorkforceSkill implements Skill {
         Filtered f = filtered(q);
         long inactive = operatorRepository.count() - operatorRepository.findByActiveOrderByNameAsc(true).size();
         String what = f.description().isBlank() ? "active operators (all roles)" : "active " + f.description();
-        StringBuilder text = new StringBuilder("There are **" + f.operators().size() + " " + what + "** in SewNexa.");
+        StringBuilder text = new StringBuilder("There are **" + f.operators().size() + " " + what + "** in Made2Balance.");
         if (f.description().isBlank() && inactive > 0) text.append(" ").append(inactive).append(" more are marked inactive.");
 
         Map<String, Long> byRole = f.operators().stream().collect(Collectors.groupingBy(

@@ -39,8 +39,16 @@ public class ShiftService {
         return toResponse(findOrThrow(id));
     }
 
+    /** A shift must have some length; start = end would be a 0-hour (or ambiguous 24-hour) shift. */
+    private static void checkTimes(ShiftRequest request) {
+        if (request.getStartTime() != null && request.getStartTime().equals(request.getEndTime())) {
+            throw new BusinessRuleException("Start time and end time can't be the same.");
+        }
+    }
+
     @Transactional
     public ShiftResponse create(ShiftRequest request) {
+        checkTimes(request);
         if (shiftRepository.existsByShiftCodeIgnoreCase(request.getShiftCode())) {
             throw new BusinessRuleException(
                     "A shift with code '" + request.getShiftCode() + "' already exists.");
@@ -61,7 +69,7 @@ public class ShiftService {
                     .entityId(String.valueOf(saved.getId()))
                     .action("CREATED")
                     .details("Created Shift #" + saved.getId() + " (" + saved.getShiftName() + ") timing " + saved.getStartTime() + "–" + saved.getEndTime())
-                    .performedBy("Admin")
+                    .performedBy(com.qtech.linebalancing.auth.service.CurrentUser.name())
                     .timestamp(LocalDateTime.now())
                     .build());
         } catch (Exception ignored) {}
@@ -71,6 +79,7 @@ public class ShiftService {
 
     @Transactional
     public ShiftResponse update(Long id, ShiftRequest request) {
+        checkTimes(request);
         Shift shift = findOrThrow(id);
         if (shiftRepository.existsByShiftCodeIgnoreCaseAndIdNot(request.getShiftCode(), id)) {
             throw new BusinessRuleException(
@@ -102,7 +111,7 @@ public class ShiftService {
                     .entityId(String.valueOf(id))
                     .action("UPDATED")
                     .details(details)
-                    .performedBy("Admin")
+                    .performedBy(com.qtech.linebalancing.auth.service.CurrentUser.name())
                     .timestamp(LocalDateTime.now())
                     .build());
         } catch (Exception ignored) {}
@@ -123,7 +132,7 @@ public class ShiftService {
                     .entityId(String.valueOf(id))
                     .action("UPDATED")
                     .details((saved.isActive() ? "Activated" : "Paused") + " Shift #" + id + " (" + saved.getShiftName() + ")")
-                    .performedBy("Admin")
+                    .performedBy(com.qtech.linebalancing.auth.service.CurrentUser.name())
                     .timestamp(LocalDateTime.now())
                     .build());
         } catch (Exception ignored) {}
@@ -146,7 +155,7 @@ public class ShiftService {
                     .entityId(String.valueOf(id))
                     .action("DELETED")
                     .details("Deleted Shift #" + id + " (" + name + ")")
-                    .performedBy("Admin")
+                    .performedBy(com.qtech.linebalancing.auth.service.CurrentUser.name())
                     .timestamp(LocalDateTime.now())
                     .build());
         } catch (Exception e) {

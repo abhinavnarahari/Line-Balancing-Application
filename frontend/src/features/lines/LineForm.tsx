@@ -28,11 +28,11 @@ export const LineForm: React.FC<LineFormProps> = ({
     lineCode: initialData?.lineCode || suggestedLineCode || "LINE-01",
     lineName: initialData?.lineName || "",
     lineType: (initialData?.lineType || "PBS") as LineType,
-    floor: initialData?.floor || "Unit 1 - Floor 1 (Bay A)",
-    department: initialData?.department || "Knit Assembly",
+    floor: initialData?.floor || "",
+    department: initialData?.department || "",
     supervisorName: initialData?.supervisorName || "",
-    ieInCharge: initialData?.ieInCharge || "Priya Sharma",
-    qcInspector: initialData?.qcInspector || "Naresh Soni",
+    ieInCharge: initialData?.ieInCharge || "",
+    qcInspector: initialData?.qcInspector || "",
     workstationCount: initialData?.workstationCount ?? 24,
     operatorCount: initialData?.operatorCount ?? 20,
     helperCount: initialData?.helperCount ?? 2,
@@ -53,11 +53,11 @@ export const LineForm: React.FC<LineFormProps> = ({
         lineCode: initialData.lineCode,
         lineName: initialData.lineName,
         lineType: (initialData.lineType || "PBS") as LineType,
-        floor: initialData.floor || "Unit 1 - Floor 1 (Bay A)",
-        department: initialData.department || "Knit Assembly",
+        floor: initialData.floor || "",
+        department: initialData.department || "",
         supervisorName: initialData.supervisorName || "",
-        ieInCharge: initialData.ieInCharge || "Priya Sharma",
-        qcInspector: initialData.qcInspector || "Naresh Soni",
+        ieInCharge: initialData.ieInCharge || "",
+        qcInspector: initialData.qcInspector || "",
         workstationCount: initialData.workstationCount ?? 24,
         operatorCount: initialData.operatorCount ?? 20,
         helperCount: initialData.helperCount ?? 2,
@@ -103,7 +103,7 @@ export const LineForm: React.FC<LineFormProps> = ({
       ...formData,
       workstationCount: Number(formData.workstationCount) || 24,
       operatorCount: Number(formData.operatorCount) || 20,
-      helperCount: Number(formData.helperCount) || 2,
+      helperCount: String(formData.helperCount) === "" ? 2 : Math.max(0, Number(formData.helperCount) || 0),
       machineCount: Number(formData.machineCount) || 22,
       workingHours: Number(formData.workingHours) || 8.0,
       capacityPerDay: Number(formData.capacityPerDay) || 1000,
@@ -133,6 +133,7 @@ export const LineForm: React.FC<LineFormProps> = ({
             <input
               type="text"
               name="lineCode"
+              maxLength={30}
               value={formData.lineCode}
               onChange={handleChange}
               required
@@ -146,6 +147,7 @@ export const LineForm: React.FC<LineFormProps> = ({
             <input
               type="text"
               name="lineName"
+              maxLength={100}
               value={formData.lineName}
               onChange={handleChange}
               required
@@ -173,6 +175,7 @@ export const LineForm: React.FC<LineFormProps> = ({
             <input
               type="text"
               name="floor"
+              maxLength={50}
               value={formData.floor}
               onChange={handleChange}
               placeholder="e.g. Unit 1 - Floor 1 (Bay A)"
@@ -185,6 +188,7 @@ export const LineForm: React.FC<LineFormProps> = ({
             <input
               type="text"
               name="department"
+              maxLength={100}
               value={formData.department}
               onChange={handleChange}
               placeholder="e.g. Knit Assembly Floor"
@@ -336,6 +340,7 @@ export const LineForm: React.FC<LineFormProps> = ({
             <input
               type="text"
               name="supervisorName"
+              maxLength={150}
               value={formData.supervisorName}
               onChange={handleChange}
               placeholder="e.g. Rahim Khan"
@@ -348,6 +353,7 @@ export const LineForm: React.FC<LineFormProps> = ({
             <input
               type="text"
               name="ieInCharge"
+              maxLength={150}
               value={formData.ieInCharge}
               onChange={handleChange}
               placeholder="e.g. Priya Sharma"
@@ -360,6 +366,7 @@ export const LineForm: React.FC<LineFormProps> = ({
             <input
               type="text"
               name="qcInspector"
+              maxLength={150}
               value={formData.qcInspector}
               onChange={handleChange}
               placeholder="e.g. Naresh Soni"

@@ -40,6 +40,48 @@ public class LineRequirementService {
     private final BalanceWorkstationRepository balanceWorkstationRepository;
     private final ShiftRepository shiftRepository;
     private final MachineRepository machineRepository;
+    private final com.qtech.linebalancing.lineplan.repository.LinePlanRepository linePlanRepository;
+    private final OperatorPoolService operatorPoolService;
+
+    /** The order a line is really running: its released (active) line plan's order, if any. */
+    private Order releasedOrderFor(SewingLine line) {
+        return linePlanRepository.findByLine_IdAndStatusOrderByIdDesc(line.getId(), "active").stream()
+                .map(com.qtech.linebalancing.lineplan.entity.LinePlan::getOrder)
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
+    }
+
+    /**
+     * The style's bulletin by the same rule as the frontend (bulletinChoice.ts): PUBLISHED/RELEASED, then APPROVED,
+     * then DRAFT/UNDER_REVIEW; never ARCHIVED/OBSOLETE; highest revision wins. Null when the style has none.
+     */
+    private static OperationBulletin bestBulletinForStyle(List<OperationBulletin> all, Long styleId) {
+        return all.stream()
+                .filter(b -> b.getStyles() != null && b.getStyles().stream().anyMatch(st -> st.getId().equals(styleId)))
+                .filter(b -> b.getStatus() != OperationBulletin.Status.ARCHIVED && b.getStatus() != OperationBulletin.Status.OBSOLETE)
+                .min(Comparator.comparingInt((OperationBulletin b) -> switch (b.getStatus()) {
+                            case PUBLISHED, RELEASED -> 0;
+                            case APPROVED -> 1;
+                            default -> 2;
+                        })
+                        .thenComparing(b -> b.getRevisionNumber() == null ? 0 : b.getRevisionNumber(), Comparator.reverseOrder())
+                        .thenComparing(OperationBulletin::getId, Comparator.reverseOrder()))
+                .orElse(null);
+    }
+
+    /** Paid working minutes of a shift: end − start (overnight aware) minus the break. Defaults to 7.5 h. */
+    private static double netShiftMinutes(Shift shift) {
+        if (shift == null || shift.getStartTime() == null || shift.getEndTime() == null) return 450.0;
+        long mins = java.time.Duration.between(shift.getStartTime(), shift.getEndTime()).toMinutes();
+        if (mins <= 0) mins += 24 * 60;
+        int brk = shift.getBreakDurationMinutes() != null ? shift.getBreakDurationMinutes() : 0;
+        return Math.max(60.0, mins - brk);
+    }
+
+    /** Hourly target from the line's daily capacity over the net shift time (same basis as Planned Lines: 1000 / 7.5 h = 133). */
+    private static int capacityHourlyTarget(SewingLine line, double netMinutes) {
+        int perDay = line.getCapacityPerDay() != null && line.getCapacityPerDay() > 0 ? line.getCapacityPerDay() : 1000;
+        return (int) Math.round(perDay * 60.0 / netMinutes);
+    }
 
     public PlanningContextDTO.Response getPlanningContext(LocalDate date, Long shiftId, List<Long> lineIds) {
         LocalDate planningDate = date != null ? date : LocalDate.now();
@@ -51,6 +93,7 @@ public class LineRequirementService {
         if (selectedShift == null && !shifts.isEmpty()) {
             selectedShift = shifts.get(0);
         }
+        final double netMinutes = netShiftMinutes(selectedShift);
 
         List<SewingLine> allLines = new ArrayList<>(sewingLineRepository.findByActive(true));
         allLines.sort(Comparator.comparing(SewingLine::getLineCode, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
@@ -68,10 +111,9 @@ public class LineRequirementService {
             List<LineDesign> designs = lineDesignRepository.findByLineId(line.getId());
             LineDesign design = designs.stream().findFirst().orElse(null);
 
-            Order lineOrder = design != null ? design.getOrder() : null;
-            if (lineOrder == null && !activeOrders.isEmpty()) {
-                lineOrder = activeOrders.get((int) (line.getId() % activeOrders.size()));
-            }
+            // The line's real order: its released plan, else its line design. No guessing from other orders.
+            Order lineOrder = releasedOrderFor(line);
+            if (lineOrder == null && design != null) lineOrder = design.getOrder();
 
             OperationBulletin bulletin = null;
             if (line.getCurrentBulletin() != null) {
@@ -82,10 +124,10 @@ public class LineRequirementService {
             }
             if (bulletin == null && lineOrder != null && lineOrder.getStyle() != null) {
                 final Long sId = lineOrder.getStyle().getId();
-                bulletin = allBulletins.stream().filter(b -> b.getStyles() != null && b.getStyles().stream().anyMatch(s -> s.getId().equals(sId))).findFirst().orElse(null);
+                bulletin = bestBulletinForStyle(allBulletins, sId);
             }
 
-            int targetHourly = design != null ? design.getTargetHourlyOutput() : (line.getTargetEfficiencyPercent() != null ? (int) Math.round(line.getTargetEfficiencyPercent().doubleValue() * 0.9) : 70);
+            int targetHourly = design != null ? design.getTargetHourlyOutput() : capacityHourlyTarget(line, netMinutes);
             double eff = design != null ? design.getPlannedEfficiency() : (line.getTargetEfficiencyPercent() != null ? line.getTargetEfficiencyPercent().doubleValue() : 80.0);
             int manpower = design != null ? design.getTotalOperators() : (line.getOperatorCount() > 0 ? line.getOperatorCount() : 10);
 
@@ -120,7 +162,7 @@ public class LineRequirementService {
             OperationBulletin b = null;
             if (o.getStyle() != null) {
                 final Long sId = o.getStyle().getId();
-                b = allBulletins.stream().filter(bu -> bu.getStyles() != null && bu.getStyles().stream().anyMatch(st -> st.getId().equals(sId))).findFirst().orElse(null);
+                b = bestBulletinForStyle(allBulletins, sId);
             }
             return PlanningContextDTO.OrderSummaryItem.builder()
                     .orderId(o.getId())
@@ -136,12 +178,12 @@ public class LineRequirementService {
 
         int availMachines = machines.stream().mapToInt(Machine::getQuantity).sum();
 
-        int shiftHours = 8;
-        if (selectedShift != null && selectedShift.getStartTime() != null && selectedShift.getEndTime() != null) {
-            int dur = selectedShift.getEndTime().getHour() - selectedShift.getStartTime().getHour();
-            if (dur <= 0) dur += 24;
-            shiftHours = dur;
-        }
+        double shiftHours = Math.round(netShiftMinutes(selectedShift) / 60.0 * 100.0) / 100.0;
+
+        // Workforce from the same calculation as the operator pool (step 2), so both steps always agree
+        var pool = operatorPoolService.getOperatorPool(planningDate, selectedShift != null ? selectedShift.getId() : null);
+        int presentOps = (int) pool.stream().filter(o -> "PRESENT".equalsIgnoreCase(o.getAttendanceStatus())
+                || "LATE".equalsIgnoreCase(o.getAttendanceStatus())).count();
 
         return PlanningContextDTO.Response.builder()
                 .plantLocation("Unit 1 - Main Apparel Complex")
@@ -153,15 +195,17 @@ public class LineRequirementService {
                 .activeOrders(orderSummaries)
                 .totalTargetHourlyOutput(totalTargetHourly)
                 .totalDesignedManpower(totalDesignedManpower)
-                .totalAvailableOperators(50) // Baseline pool
-                .totalPresentOperators(46)
-                .totalAbsentOperators(4)
+                .totalAvailableOperators(pool.size())
+                .totalPresentOperators(presentOps)
+                .totalAbsentOperators(pool.size() - presentOps)
                 .totalAvailableMachines(availMachines)
                 .totalRequiredMachines(lineSummaries.stream().mapToInt(PlanningContextDTO.LineSummaryItem::getMachineCount).sum())
                 .build();
     }
 
     public List<LineRequirementDTO> getLineRequirements(List<Long> lineIds) {
+        // Same shift basis as the planning context: the first active shift
+        final double netMinutes = netShiftMinutes(shiftRepository.findByActiveOrderByShiftCodeAsc(true).stream().findFirst().orElse(null));
         List<SewingLine> lines;
         if (lineIds != null && !lineIds.isEmpty()) {
             lines = new ArrayList<>(sewingLineRepository.findAllById(lineIds));
@@ -171,17 +215,15 @@ public class LineRequirementService {
         lines.sort(Comparator.comparing(SewingLine::getLineCode, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
 
         List<LineRequirementDTO> results = new ArrayList<>();
-        List<Order> activeOrders = orderRepository.findAllByOrderByCreatedAtDesc();
         List<OperationBulletin> allBulletins = bulletinRepository.findAllByOrderByCreatedAtDesc();
 
         for (SewingLine line : lines) {
             List<LineDesign> designs = lineDesignRepository.findByLineId(line.getId());
             LineDesign design = designs.stream().findFirst().orElse(null);
 
-            Order order = design != null ? design.getOrder() : null;
-            if (order == null && !activeOrders.isEmpty()) {
-                order = activeOrders.get((int) (line.getId() % activeOrders.size()));
-            }
+            // The line's real order: its released plan, else its line design. No guessing from other orders.
+            Order order = releasedOrderFor(line);
+            if (order == null && design != null) order = design.getOrder();
 
             OperationBulletin bulletin = null;
             if (line.getCurrentBulletin() != null) {
@@ -192,10 +234,10 @@ public class LineRequirementService {
             }
             if (bulletin == null && order != null && order.getStyle() != null) {
                 final Long sId = order.getStyle().getId();
-                bulletin = allBulletins.stream().filter(bu -> bu.getStyles() != null && bu.getStyles().stream().anyMatch(st -> st.getId().equals(sId))).findFirst().orElse(null);
+                bulletin = bestBulletinForStyle(allBulletins, sId);
             }
 
-            int targetHourly = design != null ? design.getTargetHourlyOutput() : (line.getTargetEfficiencyPercent() != null ? (int) Math.round(line.getTargetEfficiencyPercent().doubleValue() * 0.9) : 70);
+            int targetHourly = design != null ? design.getTargetHourlyOutput() : capacityHourlyTarget(line, netMinutes);
             double eff = design != null ? design.getPlannedEfficiency() : (line.getTargetEfficiencyPercent() != null ? line.getTargetEfficiencyPercent().doubleValue() : 80.0);
             double takt = targetHourly > 0 ? (3600.0 / targetHourly) : 51.4;
             double reqCap = eff > 0 ? (targetHourly / (eff / 100.0)) : targetHourly;

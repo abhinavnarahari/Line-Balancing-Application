@@ -36,6 +36,7 @@ public class AllocationAuditService {
     private final OperatorAllocationScenarioRepository scenarioRepository;
     private final OperatorAllocationAuditRepository auditRepository;
     private final SewingLineRepository sewingLineRepository;
+    private final com.qtech.linebalancing.lineplan.repository.LinePlanRepository linePlanRepository;
     private final LineDesignRepository lineDesignRepository;
     private final ShiftRepository shiftRepository;
     private final OperatorRepository operatorRepository;
@@ -366,14 +367,25 @@ public class AllocationAuditService {
 
             double maxCycle = lAssignments.stream().mapToDouble(a -> a.getEffectiveCycleTimeSecs() != null ? a.getEffectiveCycleTimeSecs() : 0.0).max().orElse(45.0);
             int achievableCap = maxCycle > 0 ? (int) Math.round(3600.0 / maxCycle) : 65;
-            int target = sl != null && sl.getCapacityPerDay() != null ? Math.max(1, sl.getCapacityPerDay() / 8) : 70;
+            // Same basis as Planned Lines: daily capacity over the net shift time (e.g. 1000 / 7.5 h = 133 pcs/h)
+            double netMinutes = shiftRepository.findByActiveOrderByShiftCodeAsc(true).stream().findFirst()
+                    .map(sh -> {
+                        long m = java.time.Duration.between(sh.getStartTime(), sh.getEndTime()).toMinutes();
+                        if (m <= 0) m += 24 * 60;
+                        return Math.max(60.0, m - (sh.getBreakDurationMinutes() != null ? sh.getBreakDurationMinutes() : 0));
+                    }).orElse(450.0);
+            int target = sl != null && sl.getCapacityPerDay() != null && sl.getCapacityPerDay() > 0
+                    ? Math.max(1, (int) Math.round(sl.getCapacityPerDay() * 60.0 / netMinutes)) : 133;
+            // The order the line is really running (its released plan), instead of a made-up number
+            var releasedOrder = sl == null ? null : linePlanRepository.findByLine_IdAndStatusOrderByIdDesc(sl.getId(), "active").stream()
+                    .map(com.qtech.linebalancing.lineplan.entity.LinePlan::getOrder).filter(java.util.Objects::nonNull).findFirst().orElse(null);
             int assignedCount = (int) lAssignments.stream().filter(a -> a.getOperatorId() != null).count();
             int requiredCount = sl != null ? sl.getOperatorCount() : lAssignments.size();
 
             double totalSmv = lAssignments.stream().mapToDouble(a -> a.getStandardSmv() != null ? a.getStandardSmv() : 0.0).sum();
             double denominator = maxCycle * Math.max(1, assignedCount);
             double achievableEff = denominator > 0 ? Math.round((totalSmv * 60.0 / denominator) * 100.0 * 10.0) / 10.0 : 75.0;
-            achievableEff = Math.min(98.0, Math.max(40.0, achievableEff));
+            achievableEff = Math.min(100.0, Math.max(0.0, achievableEff)); // real value, no artificial 40–98% band
 
             int skillGaps = (int) lAssignments.stream().filter(a -> "SKILL_GAP".equalsIgnoreCase(a.getMatchStatus()) || "TRAINEE".equalsIgnoreCase(a.getMatchStatus())).count();
             int machineGaps = (int) lAssignments.stream().filter(a -> "MACHINE_GAP".equalsIgnoreCase(a.getMatchStatus())).count();
@@ -382,8 +394,9 @@ public class AllocationAuditService {
                     .lineId(lineId)
                     .lineCode(sl != null ? sl.getLineCode() : "LINE-" + lineId)
                     .lineName(sl != null ? sl.getLineName() : "Sewing Line " + lineId)
-                    .styleNo(sl != null && sl.getCurrentStyle() != null ? sl.getCurrentStyle() : "Standard Polo")
-                    .orderNo("ORD-" + lineId + "01")
+                    .styleNo(releasedOrder != null && releasedOrder.getStyle() != null ? releasedOrder.getStyle().getStyleNo()
+                            : (sl != null && sl.getCurrentStyle() != null ? sl.getCurrentStyle() : "—"))
+                    .orderNo(releasedOrder != null ? releasedOrder.getOrderNo() : "No released plan")
                     .targetHourlyOutput(target)
                     .designedCapacity(target)
                     .achievableCapacity(achievableCap)

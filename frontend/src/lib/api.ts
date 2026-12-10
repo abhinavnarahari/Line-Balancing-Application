@@ -52,7 +52,10 @@ api.interceptors.response.use(
         window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
       }
     }
-    console.error("API Error:", error.response?.data || error.message);
+    // A 404 on a read means "nothing exists yet" (e.g. no plan for an order); callers handle it, so don't log it
+    if (!(error.response?.status === 404 && (error.config?.method ?? "get") === "get")) {
+      console.error("API Error:", error.response?.data || error.message);
+    }
     return Promise.reject(error);
   }
 );

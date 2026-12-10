@@ -150,7 +150,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onClose, c
             </div>
             <div className="min-w-0">
               <h2 id="sewnexa-ai-title" className="text-sm font-bold text-slate-900 leading-tight">
-                SewNexa AI
+                Made2Balance AI
               </h2>
               <p className="text-[11px] text-slate-500 leading-tight truncate">Answers from your factory data</p>
             </div>

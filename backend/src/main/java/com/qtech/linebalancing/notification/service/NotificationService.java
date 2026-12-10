@@ -31,22 +31,64 @@ public class NotificationService {
     private final AttendanceRepository attendanceRepository;
     private final OperatorRepository operatorRepository;
     private final ShiftRepository shiftRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
+    /**
+     * Notifications as one user sees them: read / dismissed state is per user (notification_user_states).
+     * Without a user (background work, tests) the legacy shared flag is used.
+     */
     @Transactional
-    public List<NotificationResponse> getAllNotifications(Boolean unreadOnly) {
+    public List<NotificationResponse> getAllNotifications(Boolean unreadOnly, Long userId) {
         syncExistingLateRecordsIfEmpty();
-        List<Notification> list = (unreadOnly != null && unreadOnly)
-                ? notificationRepository.findByIsReadFalseOrderByCreatedAtDesc()
-                : notificationRepository.findTop100ByOrderByCreatedAtDesc();
-        return list.stream().map(this::toResponse).toList();
+        boolean onlyUnread = unreadOnly != null && unreadOnly;
+        if (userId == null) {
+            List<Notification> list = onlyUnread
+                    ? notificationRepository.findByIsReadFalseOrderByCreatedAtDesc()
+                    : notificationRepository.findTop100ByOrderByCreatedAtDesc();
+            return list.stream().map(this::toResponse).toList();
+        }
+        Map<Long, LocalDateTime> readAt = new java.util.HashMap<>();
+        java.util.Set<Long> dismissed = new java.util.HashSet<>();
+        jdbc.query("SELECT notification_id, read_at, dismissed_at FROM notification_user_states WHERE user_id = ?", rs -> {
+            long id = rs.getLong("notification_id");
+            java.sql.Timestamp r = rs.getTimestamp("read_at");
+            if (r != null) readAt.put(id, r.toLocalDateTime());
+            if (rs.getTimestamp("dismissed_at") != null) dismissed.add(id);
+        }, userId);
+        return notificationRepository.findTop100ByOrderByCreatedAtDesc().stream()
+                .filter(n -> !dismissed.contains(n.getId()))
+                .filter(n -> !onlyUnread || !readAt.containsKey(n.getId()))
+                .map(n -> {
+                    NotificationResponse r = toResponse(n);
+                    r.setIsRead(readAt.containsKey(n.getId()));
+                    r.setReadAt(readAt.get(n.getId()));
+                    return r;
+                })
+                .toList();
     }
 
     @Transactional
-    public Map<String, Long> getUnreadCount() {
+    public Map<String, Long> getUnreadCount(Long userId) {
         syncExistingLateRecordsIfEmpty();
-        long count = notificationRepository.countByIsReadFalse();
-        return Map.of("unreadCount", count);
+        Long count = userId == null
+                ? Long.valueOf(notificationRepository.countByIsReadFalse())
+                : jdbc.queryForObject("SELECT COUNT(*) FROM notifications n"
+                        + " WHERE NOT EXISTS (SELECT 1 FROM notification_user_states s"
+                        + " WHERE s.notification_id = n.id AND s.user_id = ?"
+                        + " AND (s.read_at IS NOT NULL OR s.dismissed_at IS NOT NULL))", Long.class, userId);
+        return Map.of("unreadCount", count == null ? 0L : count);
     }
+
+    /** A re-raised alert is new again for everyone: clear every user's read / dismissed state for it. */
+    private void resetUserStates(Long notificationId) {
+        if (notificationId != null) {
+            jdbc.update("DELETE FROM notification_user_states WHERE notification_id = ?", notificationId);
+        }
+    }
+
+    private static final String UPSERT_READ = "INSERT INTO notification_user_states (notification_id, user_id, read_at)"
+            + " VALUES (?, ?, NOW()) ON CONFLICT (notification_id, user_id)"
+            + " DO UPDATE SET read_at = COALESCE(notification_user_states.read_at, EXCLUDED.read_at)";
 
     @Transactional
     public void syncExistingLateRecordsIfEmpty() {
@@ -65,22 +107,45 @@ public class NotificationService {
     }
 
     @Transactional
-    public NotificationResponse markAsRead(Long id) {
+    public NotificationResponse markAsRead(Long id, Long userId) {
         Notification n = notificationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Notification", "id", id));
-        n.setIsRead(true);
-        n.setReadAt(LocalDateTime.now());
-        return toResponse(notificationRepository.save(n));
+        if (userId == null) {
+            n.setIsRead(true);
+            n.setReadAt(LocalDateTime.now());
+            return toResponse(notificationRepository.save(n));
+        }
+        jdbc.update(UPSERT_READ, id, userId);
+        NotificationResponse r = toResponse(n);
+        r.setIsRead(true);
+        r.setReadAt(LocalDateTime.now());
+        return r;
     }
 
     @Transactional
-    public void markAllAsRead() {
-        notificationRepository.markAllAsRead();
+    public void markAllAsRead(Long userId) {
+        if (userId == null) {
+            notificationRepository.markAllAsRead();
+            return;
+        }
+        jdbc.update("INSERT INTO notification_user_states (notification_id, user_id, read_at)"
+                + " SELECT id, ?, NOW() FROM notifications ON CONFLICT (notification_id, user_id)"
+                + " DO UPDATE SET read_at = COALESCE(notification_user_states.read_at, EXCLUDED.read_at)", userId);
     }
 
+    /** Dismiss hides the notification for this user only; everyone else still sees it. */
     @Transactional
-    public void deleteNotification(Long id) {
-        notificationRepository.deleteById(id);
+    public void deleteNotification(Long id, Long userId) {
+        if (userId == null) {
+            notificationRepository.deleteById(id);
+            return;
+        }
+        if (!notificationRepository.existsById(id)) {
+            throw new ResourceNotFoundException("Notification", "id", id);
+        }
+        jdbc.update("INSERT INTO notification_user_states (notification_id, user_id, dismissed_at)"
+                + " VALUES (?, ?, NOW()) ON CONFLICT (notification_id, user_id)"
+                + " DO UPDATE SET dismissed_at = EXCLUDED.dismissed_at", id, userId);
     }
 
     @Transactional
@@ -137,6 +202,7 @@ public class NotificationService {
                 primary.setSeverity("CRITICAL");
                 primary.setIsRead(false);
                 primary.setReadAt(null);
+                resetUserStates(primary.getId());
 
                 // Clean up any extra duplicates so there is strictly ONE notification
                 if (existingList.size() > 1) {
@@ -179,6 +245,7 @@ public class NotificationService {
             primary.setSeverity(overdueMinutes >= 15 ? "CRITICAL" : overdueMinutes >= 10 ? "WARNING" : "INFO");
             primary.setIsRead(false);
             primary.setReadAt(null);
+            resetUserStates(primary.getId());
             return notificationRepository.save(primary);
         }
 

@@ -47,7 +47,7 @@ class AttachmentDownloadTest {
 
     @Test
     void htmlUploadIsServedAsDownloadWithSafeHeader() throws Exception {
-        long id = upload("x\"; filename=evil.html", "text/html", "<script>alert(1)</script>".getBytes());
+        long id = upload("x\"; filename=evil.html.pdf", "text/html", "<script>alert(1)</script>".getBytes());
 
         MvcResult res = mockMvc.perform(get("/api/operators/attachments/{id}/download", id))
                 .andExpect(status().isOk()).andReturn();
@@ -57,6 +57,13 @@ class AttachmentDownloadTest {
         String cd = res.getResponse().getHeader("Content-Disposition");
         assertThat(cd).startsWith("attachment;");
         assertThat(cd).doesNotContain("filename=evil.html");
+    }
+
+    @Test
+    void disallowedFileTypeIsRejected() throws Exception {
+        mockMvc.perform(multipart("/api/operators/{id}/attachments", operatorId())
+                        .file(new MockMultipartFile("file", "tool.exe", "application/octet-stream", new byte[]{1, 2, 3})).with(csrf()))
+                .andExpect(status().isConflict());
     }
 
     @Test

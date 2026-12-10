@@ -47,17 +47,52 @@ public class ProductionSkill implements Skill {
         };
     }
 
+    /**
+     * Finished garments of an order up to today: each station's cumulative good pieces (by operation, in the line plan's
+     * station order) pushed through the line — a station can't pass on more than it received, and a station with
+     * nothing recorded doesn't block the flow. Mirrors frontend orderProgress.ts / stationFlow.ts.
+     */
+    private long finishedGarments(Order o, LocalDate today) {
+        var plan = linePlanRepository.findFirstByOrderIdOrderByIdAsc(o.getId()).orElse(null);
+        if (plan == null || plan.getAssignments() == null || plan.getAssignments().isEmpty()) return 0;
+        List<Long> stationOps = plan.getAssignments().stream()
+                .filter(a -> a.getOperation() != null)
+                .sorted(Comparator.comparingInt(a -> a.getBulletinLine() != null && a.getBulletinLine().getSequence() != null
+                        ? a.getBulletinLine().getSequence() : Integer.MAX_VALUE))
+                .map(a -> a.getOperation().getId())
+                .distinct().toList();
+        Map<Long, Long> goodByOp = new HashMap<>();
+        for (PieceProductionLog l : pieceLogRepository.findAllWithDetailsByOrderId(o.getId())) {
+            if (l.getOperation() == null || (l.getLogDate() != null && l.getLogDate().isAfter(today))) continue;
+            goodByOp.merge(l.getOperation().getId(), (long) (l.getGoodQty() == null ? 0 : l.getGoodQty()), Long::sum);
+        }
+        long prev = Long.MAX_VALUE;
+        long last = 0;
+        for (Long op : stationOps) {
+            long v = goodByOp.getOrDefault(op, 0L);
+            if (v <= 0) continue; // not recorded: not a blockage
+            prev = Math.min(prev, v);
+            last = prev;
+        }
+        return last;
+    }
+
     private Answer order(AnalyzedQuestion q) {
         Order o = orderRepository.findById(q.first(EntityType.ORDER).get().id()).orElseThrow();
-        long good = Optional.ofNullable(pieceLogRepository.sumGoodQtyForOrder(o.getId())).orElse(0L);
+        LocalDate today = LocalDate.now();
+        // Finished garments = end-of-line output (same figure as Planned Lines), not the sum of every operation pass
+        long good = finishedGarments(o, today);
         int qty = o.getTotalQuantity() == null ? 0 : o.getTotalQuantity();
         double progress = qty > 0 ? Math.min(100.0, good * 100.0 / qty) : 0;
-        LocalDate today = LocalDate.now();
 
-        StringBuilder t = new StringBuilder("**Order " + o.getOrderNo() + "** — " + Objects.toString(o.getBuyer(), "—")
-                + (o.getStyle() != null ? ", style " + o.getStyle().getStyleNo() : "") + (o.getColor() != null ? ", " + o.getColor() : "") + "\n\n");
+        String details = String.join(", ", java.util.stream.Stream.of(
+                        o.getBuyer() != null && !o.getBuyer().isBlank() ? o.getBuyer() : null,
+                        o.getStyle() != null ? "style " + o.getStyle().getStyleNo() : null,
+                        o.getColor())
+                .filter(Objects::nonNull).toList());
+        StringBuilder t = new StringBuilder("**Order " + o.getOrderNo() + "**" + (details.isEmpty() ? "" : " — " + details) + "\n\n");
         t.append("- **Status:** ").append(Fmt.humanize(o.getStatus())).append("\n");
-        t.append("- **Progress:** **").append(Fmt.num(good)).append(" of ").append(Fmt.num(qty)).append(" pcs** good output recorded (")
+        t.append("- **Progress:** **").append(Fmt.num(good)).append(" of ").append(Fmt.num(qty)).append(" pcs** finished (")
                 .append(Fmt.pct(progress)).append("), ").append(Fmt.num(Math.max(0, qty - good))).append(" remaining\n");
         if (o.getDeliveryDate() != null) {
             long days = ChronoUnit.DAYS.between(today, o.getDeliveryDate());
@@ -83,7 +118,7 @@ public class ProductionSkill implements Skill {
         t.append("\n*Progress counts good pieces from production logs recorded against this order.*");
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("Ordered", qty);
-        m.put("Produced (good)", good);
+        m.put("Finished (good)", good);
         m.put("Progress", Fmt.pct(progress));
         return Answer.of(t.toString(), List.of("Orders", "Piece production logs", "Line plans"),
                         List.of("Show production for " + o.getOrderNo() + " today", "Show the capacity plan for " + o.getOrderNo()))

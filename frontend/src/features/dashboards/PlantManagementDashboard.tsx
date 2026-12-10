@@ -46,6 +46,7 @@ import type { SewingLine } from "../lines/api";
 import type { LinePlan } from "../line-balance/api";
 import { computeForwardSkillGapAnalysis } from "./forwardSkillGap";
 import { toLocalDateString } from "../../utils/date";
+import { bulletinOfPlan } from "../bulletins/bulletinChoice";
 
 export interface PlantManagementDashboardProps {
   orders: Order[];
@@ -108,27 +109,21 @@ export function PlantManagementDashboard({
     linePlans.forEach((plan) => {
       const lineObj = lines.find((l) => String(l.id) === String(plan.lineId) || l.lineCode === plan.lineCode);
       const orderObj = orders.find((o) => String(o.id) === String(plan.orderId));
+      // The bulletin this plan was built on: station numbers are its operation sequence numbers
+      const planBulletin = bulletinOfPlan(bulletins || [], plan);
 
       (plan.assignments || []).forEach((asg, idx) => {
         if (asg.operatorId != null) {
           const opKey = String(asg.operatorId);
           const opObj = operations.find((o) => String(o.id) === String(asg.operationId));
-          const bLine = (bulletins || [])
-            .flatMap((b) => b.lines || [])
-            .find(
-              (l) =>
-                String(l.id) === String(asg.bulletinLineId) ||
-                (asg.operationId != null && String(l.operationId) === String(asg.operationId))
-            );
+          const bLine =
+            planBulletin?.lines?.find((l) => asg.bulletinLineId != null && String(l.id) === String(asg.bulletinLineId)) ||
+            planBulletin?.lines?.find((l) => asg.operationId != null && String(l.operationId) === String(asg.operationId));
 
           const operationName =
             bLine?.operationName || opObj?.name || (asg as any).operationName || "Sewing Operation";
-          const stationNum =
-            typeof asg.stationId === "number" && asg.stationId < 100
-              ? asg.stationId
-              : typeof asg.stationId === "string" && !isNaN(Number(asg.stationId)) && Number(asg.stationId) < 100
-                ? Number(asg.stationId)
-                : idx + 1;
+          // The real station (bulletin sequence); the assignment's list position only when there is no bulletin
+          const stationNum = bLine?.sequence ? Number(bLine.sequence) : idx + 1;
 
           if (!operatorAssignmentMap.has(opKey)) {
             operatorAssignmentMap.set(opKey, {

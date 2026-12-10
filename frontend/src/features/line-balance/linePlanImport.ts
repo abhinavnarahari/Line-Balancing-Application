@@ -93,6 +93,8 @@ export function applyLinePlanRows<T extends PlanStation>(
   operators: PlanOperator[],
   lineCode?: string,
   rowOffset = 0,
+  /** operator id -> where they already work (another line's released plan); such operators are not imported */
+  takenElsewhere: Map<string, string> = new Map(),
 ): LinePlanImportResult<T> {
   const problems: string[] = [];
   const next = stations.map(s => ({ ...s, operatorIds: [...s.operatorIds] }));
@@ -148,6 +150,10 @@ export function applyLinePlanRows<T extends PlanStation>(
       if (ids.some(x => String(x) === key)) continue;
       if (usedOperators.has(key)) {
         problems.push(`${rowLabel} (${station.operationName}): ${found.name} (${found.employeeId}) is already on ${usedOperators.get(key)}`);
+        continue;
+      }
+      if (takenElsewhere.has(key)) {
+        problems.push(`${rowLabel} (${station.operationName}): ${found.name} (${found.employeeId}) is already on ${takenElsewhere.get(key)}`);
         continue;
       }
       usedOperators.set(key, station.operationName);

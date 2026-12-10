@@ -10,6 +10,8 @@ import { skillApi, cycleTimeToRating, type SkillAssessment, type PerformanceLog 
 import { PageHeader, DataCard, EmptyState } from "../../components/ui/PremiumUI";
 import { CustomSelect } from "../../components/ui/CustomSelect";
 import { loadFailed } from "../../components/common/GlobalErrorToaster";
+import { bulletinForPlanOrStyle } from "../../features/bulletins/bulletinChoice";
+import { defaultPlannedOrder } from "../../features/line-balance/planSelection";
 
 export function OperatorPlacementPage() {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -28,7 +30,7 @@ export function OperatorPlacementPage() {
     const fetchAll = async () => {
       setLoading(true);
       try {
-        const [ops, oprs, ords, bulls, sks, affs, logs] = await Promise.all([
+        const [ops, oprs, ords, bulls, sks, affs, logs, plans] = await Promise.all([
           operationsApi.getOperations(),
           operatorsApi.getOperators(),
           ordersApi.getOrders(),
@@ -36,6 +38,7 @@ export function OperatorPlacementPage() {
           skillApi.getCurrentMatrix().catch(loadFailed([])),
           operationsApi.getAllAffinities().catch(loadFailed([])),
           skillApi.getPerformanceLogs().catch(loadFailed([])),
+          linePlanApi.getAllPlans().catch(loadFailed([])),
         ]);
         setOperations(ops);
         // Only machine operators (dedicated sewers and floaters) can be placed on sewing workstations
@@ -47,7 +50,8 @@ export function OperatorPlacementPage() {
         setPerformanceLogs(logs || []);
         
         if (ords.length > 0) {
-          setSelectedOrderId(String(ords[0].id));
+          // Open on a planned order (most urgent released plan first), not simply the newest order
+          setSelectedOrderId(String((defaultPlannedOrder(ords, plans || []) || ords[0]).id));
         }
       } catch (err) {
         console.error("Failed to fetch placement dependencies:", err);
@@ -77,19 +81,8 @@ export function OperatorPlacementPage() {
   const selectedOrder = useMemo(() => orders.find(o => String(o.id) === String(selectedOrderId)), [orders, selectedOrderId]);
   const selectedBulletin = useMemo(() => {
     if (!selectedOrder) return null;
-    const byStyle = bulletins.find(b => (b.styles || []).some(s => String(s.id) === String(selectedOrder.styleId)));
-    if (byStyle) return byStyle;
-    const byStyleNo = bulletins.find(b => (b.styles || []).some(s => s.styleNo?.toLowerCase() === selectedOrder.styleNo?.toLowerCase()));
-    if (byStyleNo) return byStyleNo;
-    if (linePlan?.assignments) {
-      for (const a of linePlan.assignments) {
-        if (a.bulletinLineId) {
-          const match = bulletins.find(b => (b.lines || []).some(l => String(l.id) === String(a.bulletinLineId)));
-          if (match) return match;
-        }
-      }
-    }
-    return null;
+    // The bulletin the plan was built on, else the style's published bulletin (shared rule)
+    return bulletinForPlanOrStyle(bulletins, linePlan, { styleId: selectedOrder.styleId, styleNo: selectedOrder.styleNo });
   }, [bulletins, selectedOrder, linePlan]);
 
   const placementData = useMemo(() => {

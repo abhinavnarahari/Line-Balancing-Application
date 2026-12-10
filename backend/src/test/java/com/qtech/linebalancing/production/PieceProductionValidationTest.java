@@ -30,7 +30,7 @@ class PieceProductionValidationTest {
     private String body(long operatorId, int completed, int good, int reject) {
         return """
                 {"operatorId": %d, "targetQty": %d, "completedQty": %d, "goodQty": %d, "rejectQty": %d,
-                 "startTime": "10:00:00", "endTime": "11:00:00", "samMinutes": 0.45}
+                 "startTime": "10:00:00", "endTime": "11:00:00", "samMinutes": 0.45, "logDate": "2001-01-08"}
                 """.formatted(operatorId, completed, completed, good, reject);
     }
 

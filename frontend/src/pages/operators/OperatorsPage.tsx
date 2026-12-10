@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { LoadErrorPanel } from "../../components/common/LoadErrorPanel";
 import { useNavigate } from "react-router-dom";
 import { Plus, Users, UserCheck, ShieldCheck, Briefcase } from "lucide-react";
 import { motion } from "framer-motion";
@@ -20,12 +21,16 @@ export function OperatorsPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingOperator, setEditingOperator] = useState<Operator | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const navigate = useNavigate();
 
   const loadOperators = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       setOperators(await operatorsApi.getOperators());
+    } catch (err) {
+      setLoadError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -250,12 +255,13 @@ export function OperatorsPage() {
       </Modal>
 
       {/* ── Data Grid ─────────────────────────────────────────────── */}
-      <OperatorList
+      {loadError && <LoadErrorPanel what="operators" message={loadError} onRetry={loadOperators} />}
+      {!loadError && <OperatorList
         operators={operators}
         onEdit={handleEdit}
         onToggleActive={handleToggleActive}
         loading={loading}
-      />
+      />}
     
       {/* ── Activity History ──────────────────────────────────────── */}
       <RecentActivityLog entityType="OPERATOR" />

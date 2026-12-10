@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api, AUTH_EXPIRED_EVENT } from "../../lib/api";
-import type { AuthUser, LoginCredentials } from "./types";
+import { PLANNER_ROLES, type AuthUser, type LoginCredentials } from "./types";
 
 interface AuthContextType {
   user: AuthUser | null;
@@ -90,4 +90,13 @@ export const useAuth = () => {
     throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;
+};
+
+/**
+ * True for roles that may change plans and master data (mirrors backend SecurityConfig).
+ * Line Supervisors only view plans, record production, attendance and shift assignments.
+ */
+export const useCanPlan = () => {
+  const { user } = useAuth();
+  return !!user && PLANNER_ROLES.includes(user.role);
 };

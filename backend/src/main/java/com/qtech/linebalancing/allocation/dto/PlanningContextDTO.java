@@ -30,7 +30,7 @@ public class PlanningContextDTO {
         private LocalDate planningDate;
         private Long shiftId;
         private String shiftName;
-        private Integer shiftWorkingHours;
+        private Double shiftWorkingHours;
         private List<LineSummaryItem> selectedLines;
         private List<OrderSummaryItem> activeOrders;
         private Integer totalTargetHourlyOutput;

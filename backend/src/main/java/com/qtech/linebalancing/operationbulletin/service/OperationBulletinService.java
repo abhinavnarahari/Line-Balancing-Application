@@ -223,7 +223,7 @@ public class OperationBulletinService {
         revision.setLines(revLines);
 
         log.info("Created new revision for bulletin '{}' (Rev {})", parent.getBulletinCode(), nextRev);
-        return toResponse(bulletinRepository.save(revision));
+        return toResponse(bulletinRepository.saveAndFlush(revision)); // flush so rowVersion in the response is current
     }
 
     @Transactional
@@ -304,7 +304,7 @@ public class OperationBulletinService {
 
         log.info("Cloned bulletin '{}' to '{}' v{} with {} lines",
                 source.getBulletinCode(), clone.getBulletinCode(), clone.getVersion(), clone.getLines().size());
-        return toResponse(bulletinRepository.save(clone));
+        return toResponse(bulletinRepository.saveAndFlush(clone)); // flush so rowVersion in the response is current
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────

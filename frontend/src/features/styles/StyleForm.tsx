@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import type { Style, CreateStyleDTO, UpdateStyleDTO } from "./api";
+import { getErrorMessage } from "../../lib/api";
 
 interface StyleFormProps {
   existingStyles?: Style[];
@@ -64,7 +65,7 @@ export function StyleForm({ existingStyles = [], initialData, onSubmit, onCancel
     try {
       await onSubmit(formData);
     } catch (err: any) {
-      setError(err.message || "Failed to save style");
+      setError(getErrorMessage(err, "Failed to save style"));
     } finally {
       setLoading(false);
     }

@@ -94,6 +94,9 @@ export function BulletinForm({
 
   // Machine inventory from Master Data
   const [inventoryMachines, setInventoryMachines] = useState<Machine[]>([]);
+  // SMV text while a field is being typed in (row index -> raw text); formatted again on blur.
+  // Re-formatting on every keystroke made "30" impossible to type (it became "3.0").
+  const [smvDraft, setSmvDraft] = useState<Record<number, string>>({});
   useEffect(() => {
     machinesApi.getMachines()
       .then(res => setInventoryMachines(res || []))
@@ -769,11 +772,14 @@ export function BulletinForm({
                         type="number"
                         step="0.1"
                         min="0.1"
-                        value={smvSec}
+                        value={smvDraft[index] ?? smvSec}
                         onChange={(e) => {
-                          const sec = parseFloat(e.target.value) || 0;
-                          handleUpdateLine(index, { smv: sec / 60 });
+                          const raw = e.target.value;
+                          setSmvDraft(d => ({ ...d, [index]: raw }));
+                          const sec = parseFloat(raw);
+                          if (Number.isFinite(sec) && sec >= 0) handleUpdateLine(index, { smv: sec / 60 });
                         }}
+                        onBlur={() => setSmvDraft(d => { const next = { ...d }; delete next[index]; return next; })}
                         className="w-12 bg-white px-1.5 py-0.5 rounded border border-[#E6DDCE] font-mono font-black text-[#9C5B3C] text-right focus:outline-hidden focus:border-[#9C5B3C]"
                       />
                       <span className="font-mono text-[11px] font-bold text-[#8C7E6E]">s</span>

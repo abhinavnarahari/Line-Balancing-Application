@@ -244,7 +244,7 @@ public class MasterDataSkill implements Skill {
         m.put("Operation bulletins", bulletinRepository.count());
         m.put("Machines (units)", machineRepository.findByActive(true).stream().mapToInt(x -> x.getQuantity() == null ? 0 : x.getQuantity()).sum());
         m.put("Shifts", shiftRepository.count());
-        String text = "**SewNexa data overview:** " + m.entrySet().stream().map(e -> e.getValue() + " " + e.getKey().toLowerCase()).collect(Collectors.joining(", ")) + ".";
+        String text = "**Made2Balance data overview:** " + m.entrySet().stream().map(e -> e.getValue() + " " + e.getKey().toLowerCase()).collect(Collectors.joining(", ")) + ".";
         return Answer.of(text, List.of("All masters"), List.of("List all sewing lines", "List all orders", "How many operators are there?"))
                 .withPayload(Fmt.metrics("Data overview", m));
     }

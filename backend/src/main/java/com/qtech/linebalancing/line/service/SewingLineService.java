@@ -18,6 +18,7 @@ import java.util.List;
 public class SewingLineService {
 
     private final SewingLineRepository sewingLineRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Transactional(readOnly = true)
     public List<SewingLineResponse> getAll(Boolean active) {
@@ -62,7 +63,7 @@ public class SewingLineService {
             lineCode = lineCode.trim();
         }
 
-        if (sewingLineRepository.existsByLineCode(lineCode)) {
+        if (sewingLineRepository.existsByLineCodeIgnoreCase(lineCode)) {
             throw new BusinessRuleException("Sewing Line with code '" + lineCode + "' already exists");
         }
 
@@ -107,7 +108,7 @@ public class SewingLineService {
                 ? request.getLineCode().trim() 
                 : line.getLineCode();
 
-        if (sewingLineRepository.existsByLineCodeAndIdNot(lineCode, id)) {
+        if (sewingLineRepository.existsByLineCodeIgnoreCaseAndIdNot(lineCode, id)) {
             throw new BusinessRuleException("Sewing Line with code '" + lineCode + "' already exists");
         }
 
@@ -179,7 +180,38 @@ public class SewingLineService {
     @Transactional
     public void delete(Long id) {
         SewingLine line = findEntityById(id);
+        assertNotInUse(line);
         sewingLineRepository.delete(line);
+    }
+
+    /**
+     * Records that point at a line. The database would silently detach (SET NULL) or delete (CASCADE) them if the line
+     * were deleted, so a line that is referenced anywhere can't be deleted — it is deactivated instead.
+     */
+    private static final List<String[]> LINE_REFERENCES = List.of(
+            new String[]{"line_plans", "line plan"},
+            new String[]{"line_designs", "line design"},
+            new String[]{"machines", "machine"},
+            new String[]{"operator_allocation_assignments", "operator allocation record"},
+            new String[]{"operator_allocation_bottlenecks", "allocation bottleneck record"},
+            new String[]{"operator_allocation_line_results", "allocation result"},
+            new String[]{"operator_allocation_audits", "allocation audit entry"});
+
+    private void assertNotInUse(SewingLine line) {
+        List<String> uses = new java.util.ArrayList<>();
+        for (String[] ref : LINE_REFERENCES) {
+            // Skip tables this database doesn't have (some environments have extra/older allocation tables)
+            Boolean exists = jdbcTemplate.queryForObject("SELECT to_regclass(?) IS NOT NULL", Boolean.class, "public." + ref[0]);
+            if (!Boolean.TRUE.equals(exists)) continue;
+            Long n = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + ref[0] + " WHERE line_id = ?", Long.class, line.getId());
+            if (n != null && n > 0) uses.add(n + " " + ref[1] + (n == 1 ? "" : "s"));
+        }
+        if (!uses.isEmpty()) {
+            String list = uses.size() == 1 ? uses.get(0)
+                    : String.join(", ", uses.subList(0, uses.size() - 1)) + " and " + uses.get(uses.size() - 1);
+            throw new BusinessRuleException("\"" + line.getLineCode() + "\" can't be deleted because it is used by "
+                    + list + ". Deactivate it instead to stop using it for new planning while keeping its history.");
+        }
     }
 
     public SewingLine findEntityById(Long id) {

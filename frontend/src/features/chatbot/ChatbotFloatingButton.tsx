@@ -34,10 +34,10 @@ export const ChatbotFloatingButton: React.FC<ChatbotFloatingButtonProps> = ({ on
           }
         }}
         className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#9C5B3C] via-[#8B4E32] to-[#723E28] hover:from-[#8B4E32] hover:to-[#5E321F] text-white rounded-full shadow-2xl hover:shadow-3xl transition-shadow duration-200 cursor-grab active:cursor-grabbing border border-[#B36F4D]/60 relative backdrop-blur-xs"
-        title="SewNexa AI"
+        title="Made2Balance AI"
       >
         <Sparkles className="h-4 w-4 text-amber-200 group-hover:rotate-12 transition-transform duration-300 shrink-0" />
-        <span className="text-xs font-bold tracking-wide select-none">SewNexa AI</span>
+        <span className="text-xs font-bold tracking-wide select-none">Made2Balance AI</span>
       </button>
     </motion.div>
   );

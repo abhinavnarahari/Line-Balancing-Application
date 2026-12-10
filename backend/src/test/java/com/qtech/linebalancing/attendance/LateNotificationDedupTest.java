@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 @Transactional
 class LateNotificationDedupTest {
 
-    private static final LocalDate DAY = LocalDate.of(2031, 1, 6);
+    private static final LocalDate DAY = LocalDate.of(2001, 1, 8); // a past day with no real attendance
 
     @Autowired private AttendanceService attendanceService;
     @Autowired private NotificationRepository notificationRepository;

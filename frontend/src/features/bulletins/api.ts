@@ -29,6 +29,21 @@ export type BulletinStatus = "DRAFT" | "UNDER_REVIEW" | "APPROVED" | "RELEASED" 
 export const isBulletinEditable = (status?: BulletinStatus | string) =>
   status === "DRAFT" || status === "UNDER_REVIEW";
 
+/** Mirrors the backend's allowed status changes (OperationBulletinService.TRANSITIONS). */
+export const BULLETIN_TRANSITIONS: Record<BulletinStatus, BulletinStatus[]> = {
+  DRAFT: ["UNDER_REVIEW", "APPROVED", "ARCHIVED"],
+  UNDER_REVIEW: ["DRAFT", "APPROVED", "ARCHIVED"],
+  APPROVED: ["RELEASED", "PUBLISHED", "DRAFT", "ARCHIVED"],
+  RELEASED: ["PUBLISHED", "ARCHIVED", "OBSOLETE"],
+  PUBLISHED: ["RELEASED", "ARCHIVED", "OBSOLETE"],
+  ARCHIVED: [],
+  OBSOLETE: [],
+};
+
+/** The current status first, then the statuses it can move to. */
+export const bulletinStatusChoices = (status: BulletinStatus): BulletinStatus[] =>
+  [status, ...(BULLETIN_TRANSITIONS[status] ?? [])];
+
 export interface BulletinStyleSummary {
   id: string | number;
   styleNo: string;

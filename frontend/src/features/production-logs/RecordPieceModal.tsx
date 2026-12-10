@@ -255,6 +255,10 @@ export function RecordPieceModal({
       setErrorMsg("Good quantity + Reject quantity must equal Completed quantity");
       return;
     }
+    if (logDate > toLocalDateString()) {
+      setErrorMsg("Production can't be recorded for a future date");
+      return;
+    }
 
     setIsSubmitting(true);
     setErrorMsg("");
@@ -263,14 +267,15 @@ export function RecordPieceModal({
       operatorId: Number(operatorId),
       operationId: Number(operationId),
       orderId: orderId ? Number(orderId) : undefined,
-      targetQty: numCompleted,
+      // Editing keeps the run's target; a new run's target is the standard output for its time (minutes ÷ SAM)
+      targetQty: editingLog ? editingLog.targetQty : (samMinutes > 0 ? Math.floor(diffMins / samMinutes) : numCompleted),
       completedQty: numCompleted,
       goodQty: numGood,
       rejectQty: numReject,
       startTime: startTime.length === 5 ? `${startTime}:00` : startTime,
       endTime: endTime.length === 5 ? `${endTime}:00` : endTime,
       samMinutes,
-      machineCode: machineCode.trim() || undefined,
+      machineCode: machineCode.trim(),
       logDate,
       notes: notes.trim() || undefined,
     };
@@ -435,6 +440,7 @@ export function RecordPieceModal({
               <input
                 type="date"
                 value={logDate}
+                max={toLocalDateString()}
                 onChange={e => setLogDate(e.target.value)}
                 required
                 className="w-full h-10 bg-white border border-[#E6DDCE] rounded-xl px-3 text-xs font-semibold text-[#221912] focus:outline-none focus:border-[#9C5B3C] shadow-2xs cursor-pointer"

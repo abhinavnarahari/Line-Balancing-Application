@@ -165,6 +165,18 @@ class SecurityIntegrationTest {
     }
 
     @Test
+    void changingOwnPasswordSignsOutOtherSessionsButKeepsThisOne() throws Exception {
+        Client phone = signedIn("sec-ie@test.local");
+        Client desk = signedIn("sec-ie@test.local");
+        desk.write(put("/api/auth/password"),
+                        "{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"NewFactory2027\"}")
+                .andExpect(status().isOk());
+
+        desk.read("/api/auth/me").andExpect(status().isOk());
+        phone.read("/api/auth/me").andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void lastAdminCannotBeDemoted() throws Exception {
         userRepository.findAll().stream()
                 .filter(u -> u.getRole() == UserRole.SYSTEM_ADMIN && !u.getId().equals(admin.getId()))

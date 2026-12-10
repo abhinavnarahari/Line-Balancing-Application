@@ -145,6 +145,10 @@ public class GlobalExceptionHandler {
             status = HttpStatus.BAD_REQUEST;
         }
         log.warn("{} {}: {}", status.value(), ex.getClass().getSimpleName(), ex.getMessage());
+        if (ex instanceof MaxUploadSizeExceededException) {
+            return ResponseEntity.status(status)
+                    .body(ApiResponse.error("The file is too large. The maximum size is 10 MB."));
+        }
         String detail = errorResponse.getBody().getDetail();
         return ResponseEntity.status(status)
                 .body(ApiResponse.error(detail != null ? detail : status.getReasonPhrase()));
@@ -170,6 +174,12 @@ public class GlobalExceptionHandler {
         if (message != null && message.contains("duplicate key")) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(ApiResponse.error("A record with this value already exists. Please use a unique value."));
+        }
+        if (message != null && message.contains("value too long")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("varying\\((\\d+)\\)").matcher(message);
+            String limit = m.find() ? " (the limit is " + m.group(1) + " characters)" : "";
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.error("One of the text fields is too long" + limit + ". Shorten it and try again."));
         }
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(ApiResponse.error("Database constraint violation. Please check your input."));

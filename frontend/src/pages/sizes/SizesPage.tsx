@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { LoadErrorPanel } from "../../components/common/LoadErrorPanel";
 import { Plus, Edit2, ArrowRight, Layers } from "lucide-react";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
 import { motion } from "framer-motion";
@@ -9,6 +10,8 @@ import { Modal } from "../../components/ui/Modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/Table";
 import { sizesApi, type Size } from "../../features/sizes/api";
 import { exportToExcel, readFromExcel } from "../../utils/excel";
+import { RowErrors } from "../../utils/importParsing";
+import { getErrorMessage } from "../../lib/api";
 import { SIZES_TEMPLATE } from "../../utils/importTemplates";
 import { notifyMasterDataUpdated, useMasterDataSubscription } from "../../utils/masterDataEvents";
 import { toLocalDateString } from "../../utils/date";
@@ -18,13 +21,17 @@ export function SizesPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingSize, setEditingSize] = useState<Size | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState({ code: "", label: "", sequence: 1, active: true });
 
   const loadSizes = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       setSizes(await sizesApi.getSizes());
+    } catch (err) {
+      setLoadError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -87,21 +94,65 @@ export function SizesPage() {
   };
 
   const handleImport = async (file: File) => {
+    if (loadError) {
+      alert("The existing sizes could not be loaded, so the file can't be checked against them. Press Retry first.");
+      return;
+    }
+    let data: Record<string, any>[];
     try {
-      const data = await readFromExcel<any>(file);
-      for (const row of data) {
-        await sizesApi.createSize({
-          sequence: row["Sequence"] || 1,
-          code: row["Code"],
-          label: row["Label"],
-          active: String(row["Status"] ?? "Active").trim().toLowerCase() !== "inactive"
-        });
-      }
-      await loadSizes();
-      alert("Sizes imported successfully!");
+      data = await readFromExcel<Record<string, any>>(file);
     } catch (err) {
-      console.error(err);
-      alert("Failed to import sizes. Please check Excel format.");
+      alert(`Could not read the file: ${getErrorMessage(err)}`);
+      return;
+    }
+    if (data.length === 0) {
+      alert("The file has no data rows.");
+      return;
+    }
+
+    // Validate every row first so a bad row doesn't leave a half-imported file
+    const errors = new RowErrors();
+    const seen = new Map<string, number>();
+    const rows = data.map((row, i) => {
+      const code = String(row["Code"] ?? "").trim();
+      const label = String(row["Label"] ?? "").trim();
+      const rawSeq = row["Sequence"];
+      const seqBlank = rawSeq === undefined || rawSeq === null || String(rawSeq).trim() === "";
+      const sequence = seqBlank ? 1 : Number(String(rawSeq).trim());
+      const key = code.toUpperCase();
+      if (!code) errors.add(i, "Code is required");
+      else if (seen.has(key)) errors.add(i, `Code ${code} is repeated (also on row ${seen.get(key)! + 2})`);
+      else {
+        seen.set(key, i);
+        if (sizes.some(s => s.code.trim().toUpperCase() === key)) errors.add(i, `Size code ${code} already exists`);
+      }
+      if (!label) errors.add(i, "Label is required");
+      if (!seqBlank && (!Number.isInteger(sequence) || sequence < 1)) {
+        errors.add(i, `Sequence must be a whole number of 1 or more (got "${rawSeq}")`);
+      }
+      return {
+        sequence,
+        code,
+        label,
+        active: String(row["Status"] ?? "Active").trim().toLowerCase() !== "inactive"
+      };
+    });
+    if (!errors.ok) {
+      alert(`Nothing was imported. Fix these rows and try again:\n\n${errors.summary()}`);
+      return;
+    }
+
+    let imported = 0;
+    try {
+      for (const row of rows) {
+        await sizesApi.createSize(row);
+        imported++;
+      }
+      alert(`${imported} sizes imported successfully.`);
+    } catch (err) {
+      alert(`Imported ${imported} of ${rows.length} sizes, then stopped at row ${imported + 2}: ${getErrorMessage(err)}`);
+    } finally {
+      await loadSizes();
     }
   };
 
@@ -182,6 +233,8 @@ export function SizesPage() {
         />
         {loading ? (
           <SkeletonTable rows={6} cols={4} />
+        ) : loadError ? (
+          <LoadErrorPanel what="sizes" message={loadError} onRetry={loadSizes} />
         ) : sizes.length === 0 ? (
           <EmptyState icon={<Layers className="h-5 w-5" />} title="No sizes defined" description="Add your first size to get started." />
         ) : (

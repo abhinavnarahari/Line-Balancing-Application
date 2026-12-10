@@ -1,5 +1,6 @@
 package com.qtech.linebalancing.linedesign.dto;
 
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
@@ -19,13 +20,19 @@ public class LineDesignRequest {
     private Long lineId;
     private Long shiftId;
 
+    @Min(value = 1, message = "Workstations must be at least 1")
     private Integer totalWorkstations = 1;
+    @Min(value = 1, message = "Sewing operators must be at least 1")
     private Integer totalOperators = 1;
+    @Min(value = 0, message = "Helpers cannot be negative")
     private Integer totalHelpers = 0;
+    @Min(value = 0, message = "QC cannot be negative")
     private Integer totalQc = 0;
+    @Min(value = 0, message = "Machines cannot be negative")
     private Integer totalMachines = 0;
 
     @NotNull(message = "Target hourly output is required")
+    @Min(value = 1, message = "Target hourly output must be at least 1")
     private Integer targetHourlyOutput;
 
     private Double plannedEfficiency = 80.0;

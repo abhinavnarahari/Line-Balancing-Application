@@ -16,7 +16,8 @@ public class SessionRevocationService {
     private final Map<Long, Instant> revokedBefore = new ConcurrentHashMap<>();
 
     public void revokeSessions(Long userId) {
-        revokedBefore.put(userId, Instant.now());
+        // 1 ns earlier, so a session re-authenticated right after this call (same clock tick) stays valid
+        revokedBefore.put(userId, Instant.now().minusNanos(1));
     }
 
     public boolean isRevoked(AppUserPrincipal principal) {

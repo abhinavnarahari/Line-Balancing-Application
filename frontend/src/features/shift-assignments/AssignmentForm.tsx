@@ -26,10 +26,15 @@ export function AssignmentForm({ operators, shifts, assignments, onSubmit, onCan
   });
 
   const submit = useSubmitGuard();
+  const [missing, setMissing] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (formData.operatorIds.length === 0 || !formData.shiftId) return;
+    if (formData.operatorIds.length === 0 || !formData.shiftId) {
+      setMissing(formData.operatorIds.length === 0 ? "Select at least one operator." : "Select a shift.");
+      return;
+    }
+    setMissing(null);
     
     const assignments = formData.operatorIds.map(opId => ({
       operatorId: opId,
@@ -52,6 +57,9 @@ export function AssignmentForm({ operators, shifts, assignments, onSubmit, onCan
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      {missing && (
+        <div role="alert" className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-semibold">{missing}</div>
+      )}
       {submit.error && (
         <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-semibold">{submit.error}</div>
       )}

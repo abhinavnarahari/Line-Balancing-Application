@@ -40,6 +40,7 @@ public class OrderService {
     private final LinePlanRepository linePlanRepository;
     private final PieceProductionLogRepository pieceProductionLogRepository;
     private final com.qtech.linebalancing.hourly.repository.HourlyProductionEntryRepository hourlyEntryRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     public List<OrderResponse> getAll() {
         return orderRepository.findAllByOrderByCreatedAtDesc()
@@ -79,7 +80,7 @@ public class OrderService {
         if (orderRepository.existsByOrderNoIgnoreCase(request.getOrderNo())) {
             throw new BusinessRuleException("Order number '" + request.getOrderNo() + "' already exists.");
         }
-        validateDates(request);
+        validateDates(request, null);
         Style style = styleService.findEntityById(request.getStyleId());
 
         LocalDate plannedCompDate = request.getPlannedCompletionDate() != null
@@ -150,7 +151,7 @@ public class OrderService {
                 orderRepository.existsByOrderNoIgnoreCase(request.getOrderNo())) {
             throw new BusinessRuleException("Order number '" + request.getOrderNo() + "' already exists.");
         }
-        validateDates(request);
+        validateDates(request, order);
         Style style = styleService.findEntityById(request.getStyleId());
 
         LocalDate plannedCompDate = request.getPlannedCompletionDate() != null
@@ -207,9 +208,10 @@ public class OrderService {
             throw new BusinessRuleException("Order '" + order.getOrderNo()
                     + "' already has recorded production and cannot be deleted. Put it ON_HOLD instead.");
         }
+        assertNoPlanningAttached(order);
         log.info("Deleting order id={} '{}'", id, order.getOrderNo());
 
-        // 1. Delete associated line plans and cascade stations/hourly entries
+        // 1. Line plans are refused above; kept as a safety net for plan rows without stations
         linePlanRepository.deleteByOrderId(id);
 
         // 2. Decouple associated piece production logs to maintain historic operator records
@@ -223,6 +225,33 @@ public class OrderService {
 
         // 3. Delete order entity (order_size_lines cascade automatically)
         orderRepository.delete(order);
+    }
+
+    /**
+     * Planning work done for an order. The database would delete it together with the order (CASCADE), so an order
+     * with any of it attached can't be deleted until the plans are removed or the order is put ON_HOLD.
+     */
+    private static final List<String[]> ORDER_PLANNING = List.of(
+            new String[]{"line_plans", "line plan"},
+            new String[]{"capacity_plans", "capacity plan"},
+            new String[]{"line_designs", "line design"},
+            new String[]{"operator_allocation_line_results", "allocation result"});
+
+    private void assertNoPlanningAttached(Order order) {
+        List<String> uses = new java.util.ArrayList<>();
+        for (String[] ref : ORDER_PLANNING) {
+            // Skip tables this database doesn't have (some environments have extra/older allocation tables)
+            Boolean exists = jdbcTemplate.queryForObject("SELECT to_regclass(?) IS NOT NULL", Boolean.class, "public." + ref[0]);
+            if (!Boolean.TRUE.equals(exists)) continue;
+            Long n = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + ref[0] + " WHERE order_id = ?", Long.class, order.getId());
+            if (n != null && n > 0) uses.add(n + " " + ref[1] + (n == 1 ? "" : "s"));
+        }
+        if (!uses.isEmpty()) {
+            String list = uses.size() == 1 ? uses.get(0)
+                    : String.join(", ", uses.subList(0, uses.size() - 1)) + " and " + uses.get(uses.size() - 1);
+            throw new BusinessRuleException("Order '" + order.getOrderNo() + "' can't be deleted because it has "
+                    + list + ". Remove those first, or put the order ON_HOLD instead.");
+        }
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────
@@ -242,6 +271,10 @@ public class OrderService {
      * a single-colour order has exactly one colour; a multi-colour order needs at least two.
      * Without a type, one colour = SINGLE_COLOR and more = MULTI_COLOR.
      */
+    /** Sanity limits that also keep totals well inside an int. */
+    static final int MAX_LINE_QUANTITY = 1_000_000;
+    static final int MAX_ORDER_QUANTITY = 10_000_000;
+
     ResolvedLines resolveLines(OrderRequest request) {
         String orderColor = blankToNull(request.getColor());
         Map<String, ResolvedLine> merged = new LinkedHashMap<>();
@@ -249,6 +282,9 @@ public class OrderService {
         if (request.getSizeLines() != null) {
             for (OrderSizeLineRequest l : request.getSizeLines()) {
                 if (l.getSizeId() == null || l.getQuantity() == null || l.getQuantity() <= 0) continue;
+                if (l.getQuantity() > MAX_LINE_QUANTITY) {
+                    throw new BusinessRuleException("A colour/size quantity can be at most " + String.format("%,d", MAX_LINE_QUANTITY) + " pcs.");
+                }
                 String colour = blankToNull(l.getColor()) != null ? l.getColor().trim() : orderColor;
                 if (colour == null) {
                     throw new BusinessRuleException("Every size quantity needs a colour.");
@@ -256,11 +292,19 @@ public class OrderService {
                 colour = colours.computeIfAbsent(colour.toUpperCase(), k -> l.getColor() != null && !l.getColor().isBlank() ? l.getColor().trim() : orderColor);
                 String key = lineKey(colour, l.getSizeId());
                 ResolvedLine prev = merged.get(key);
-                merged.put(key, new ResolvedLine(colour, l.getSizeId(), (prev != null ? prev.quantity() : 0) + l.getQuantity()));
+                long lineQty = (prev != null ? (long) prev.quantity() : 0L) + l.getQuantity();
+                if (lineQty > MAX_LINE_QUANTITY) {
+                    throw new BusinessRuleException("A colour/size quantity can be at most " + String.format("%,d", MAX_LINE_QUANTITY) + " pcs.");
+                }
+                merged.put(key, new ResolvedLine(colour, l.getSizeId(), (int) lineQty));
             }
         }
         if (merged.isEmpty()) {
             throw new BusinessRuleException("Total order quantity must be greater than 0.");
+        }
+        long total = merged.values().stream().mapToLong(ResolvedLine::quantity).sum();
+        if (total > MAX_ORDER_QUANTITY) {
+            throw new BusinessRuleException("Total order quantity can be at most " + String.format("%,d", MAX_ORDER_QUANTITY) + " pcs.");
         }
         Order.OrderType type = request.getOrderType() != null
                 ? request.getOrderType()
@@ -280,12 +324,25 @@ public class OrderService {
         return new ResolvedLines(type, summary, merged);
     }
 
-    private void validateDates(OrderRequest request) {
+    /**
+     * Date rules. A planned completion after the delivery date is refused when the order is created or when
+     * either date is changed; an existing order that already has such dates can still be edited otherwise.
+     */
+    private void validateDates(OrderRequest request, Order existing) {
         if (request.getDeliveryDate().isBefore(request.getOrderDate())) {
             throw new BusinessRuleException("Delivery date cannot be before the order date.");
         }
         if (request.getPlannedCompletionDate() != null && request.getPlannedCompletionDate().isBefore(request.getOrderDate())) {
             throw new BusinessRuleException("Planned completion date cannot be before the order date.");
+        }
+        LocalDate planned = request.getPlannedCompletionDate();
+        if (planned != null && planned.isAfter(request.getDeliveryDate())) {
+            boolean datesChanged = existing == null
+                    || !planned.equals(existing.getPlannedCompletionDate())
+                    || !request.getDeliveryDate().equals(existing.getDeliveryDate());
+            if (datesChanged) {
+                throw new BusinessRuleException("Planned completion date cannot be after the delivery date.");
+            }
         }
     }
 

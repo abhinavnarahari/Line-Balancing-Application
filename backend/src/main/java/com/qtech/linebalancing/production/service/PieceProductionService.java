@@ -79,6 +79,7 @@ public class PieceProductionService {
         }
 
         LocalDate logDate = request.getLogDate() != null ? request.getLogDate() : entity.getLogDate();
+        checkRun(entity.getOperator(), logDate, start, end, entity.getId());
         int hourSlot = start.getHour();
 
         entity.setTargetQty(target);
@@ -90,13 +91,51 @@ public class PieceProductionService {
         entity.setActualTimeMinutes(actualMins);
         entity.setSamMinutes(sam);
         entity.setOperationName(opName);
-        if (request.getMachineCode() != null) entity.setMachineCode(request.getMachineCode());
+        if (request.getMachineCode() != null) entity.setMachineCode(blankToNull(request.getMachineCode()));
         entity.setLogDate(logDate);
         entity.setHourSlot(hourSlot);
         if (request.getNotes() != null) entity.setNotes(request.getNotes());
 
         PieceProductionLog saved = pieceLogRepository.save(entity);
         return toResponse(saved);
+    }
+
+    /**
+     * A run can't be dated in the future, and one operator can't have two runs whose times overlap on the
+     * same day (runs that only touch, e.g. 09:00-10:00 and 10:00-11:00, are fine).
+     */
+    private void checkRun(Operator operator, LocalDate logDate, LocalTime start, LocalTime end, Long ignoreId) {
+        if (logDate != null && logDate.isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException("Production can't be recorded for a future date (" + logDate + ").");
+        }
+        if (operator == null || logDate == null || start == null || end == null) return;
+        int s = minuteOfDay(start);
+        int e = endMinute(start, end);
+        for (PieceProductionLog other : pieceLogRepository.findByOperatorIdAndLogDateOrderByStartTimeAsc(operator.getId(), logDate)) {
+            if (ignoreId != null && ignoreId.equals(other.getId())) continue;
+            if (other.getStartTime() == null || other.getEndTime() == null) continue;
+            int os = minuteOfDay(other.getStartTime());
+            int oe = endMinute(other.getStartTime(), other.getEndTime());
+            if (s < oe && os < e) {
+                throw new IllegalArgumentException("Operator " + operator.getEmployeeId() + " already has a run from "
+                        + other.getStartTime() + " to " + other.getEndTime() + " on " + logDate
+                        + " that overlaps " + start + "-" + end + ".");
+            }
+        }
+    }
+
+    private static int minuteOfDay(LocalTime t) {
+        return t.getHour() * 60 + t.getMinute();
+    }
+
+    /** End as minutes from midnight of the run's day; a run that crosses midnight ends after 1440. */
+    private static int endMinute(LocalTime start, LocalTime end) {
+        int e = minuteOfDay(end);
+        return e <= minuteOfDay(start) ? e + 24 * 60 : e;
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     /** Same rule the Record Piece modal enforces: every completed piece is either good or rejected. */
@@ -160,6 +199,7 @@ public class PieceProductionService {
         }
 
         LocalDate logDate = request.getLogDate() != null ? request.getLogDate() : LocalDate.now();
+        checkRun(operator, logDate, start, end, null);
         int hourSlot = start.getHour();
 
         PieceProductionLog entity = PieceProductionLog.builder()
@@ -175,7 +215,7 @@ public class PieceProductionService {
                 .endTime(end)
                 .actualTimeMinutes(actualMins)
                 .samMinutes(sam)
-                .machineCode(request.getMachineCode() != null ? request.getMachineCode() : "M-001")
+                .machineCode(blankToNull(request.getMachineCode()))
                 .logDate(logDate)
                 .hourSlot(hourSlot)
                 .notes(request.getNotes())

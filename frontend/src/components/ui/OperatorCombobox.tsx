@@ -24,6 +24,9 @@ export interface OperatorComboboxProps {
   operationId: string | number;
   getOperatorSkill: (operatorId: string | number | null, operationId: string | number) => number | null;
   getOperatorAttendance: (operatorId: string | number | null) => string | null | undefined;
+  /** False when nobody has marked this operator's attendance yet today: they stay available for planning but are
+   *  labelled "Unmarked" instead of "Present". Optional; without it every status is taken as marked. */
+  isAttendanceMarked?: (operatorId: string | number) => boolean;
   requiredSkillRating?: string;
   slotIndex?: number;
   totalSlots?: number;
@@ -51,6 +54,7 @@ export function OperatorCombobox({
   operationId,
   getOperatorSkill,
   getOperatorAttendance,
+  isAttendanceMarked,
   requiredSkillRating = "ANY",
   slotIndex = 0,
   totalSlots = 1,
@@ -272,6 +276,7 @@ export function OperatorCombobox({
   // Aggregate stats for filter tabs
   const stats = useMemo(() => {
     let presentCount = 0;
+    let unmarkedCount = 0;
     let meetsReqCount = 0;
     let expertCount = 0;
     let floaterCount = 0;
@@ -280,6 +285,7 @@ export function OperatorCombobox({
       const att = getOperatorAttendance(op.id);
       const skill = getOperatorSkill(op.id, operationId);
       if (att === "PRESENT" || att === "LATE") presentCount++;
+      if (isAttendanceMarked && !isAttendanceMarked(op.id)) unmarkedCount++;
       if (checkMeetsRequirement(op)) meetsReqCount++;
       if (skill !== null && skill >= 4) expertCount++;
       if (op.role === "FLOATER" || op.role === "HELPER") floaterCount++;
@@ -288,11 +294,12 @@ export function OperatorCombobox({
     return {
       total: availableOperators.length,
       presentCount,
+      unmarkedCount,
       meetsReqCount,
       expertCount,
       floaterCount,
     };
-  }, [availableOperators, operationId, requiredSkillRating, getOperatorAttendance, getOperatorSkill]);
+  }, [availableOperators, operationId, requiredSkillRating, getOperatorAttendance, getOperatorSkill, isAttendanceMarked]);
 
   const handleSelect = (opId: string) => {
     onChange(opId);
@@ -544,7 +551,9 @@ export function OperatorCombobox({
                   }`}
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                  <span>Present ({stats.presentCount})</span>
+                  <span title={stats.unmarkedCount > 0 ? `${stats.unmarkedCount} of these have no attendance mark yet today` : undefined}>
+                    {stats.unmarkedCount > 0 ? "Present / not marked" : "Present"} ({stats.presentCount})
+                  </span>
                 </button>
 
                 {requiredSkillRating !== "ANY" && (
@@ -635,7 +644,8 @@ export function OperatorCombobox({
                   const isSelected = value && String(op.id) === String(value);
                   const skill = getOperatorSkill(op.id, operationId);
                   const attendance = getOperatorAttendance(op.id);
-                  const isPresent = attendance === "PRESENT";
+                  // Not marked yet today: available for planning, but not shown as "Present"
+                  const isPresent = attendance === "PRESENT" && (!isAttendanceMarked || isAttendanceMarked(op.id));
                   const isLate = attendance === "LATE";
                   const isAbsent = attendance === "ABSENT";
                   const meetsReq = checkMeetsRequirement(op);

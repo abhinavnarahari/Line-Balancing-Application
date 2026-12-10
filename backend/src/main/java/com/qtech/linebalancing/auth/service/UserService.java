@@ -93,6 +93,8 @@ public class UserService {
         }
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         userRepository.save(user);
+        // Sign out the user's other browsers/devices; the controller re-authenticates the current session
+        sessionRevocationService.revokeSessions(id);
     }
 
     @Transactional

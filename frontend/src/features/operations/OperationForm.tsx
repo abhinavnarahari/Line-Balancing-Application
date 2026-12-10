@@ -4,11 +4,12 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { machinesApi, type Machine } from "../machines/api";
 import type { Operation } from "./api";
+import { useSubmitGuard } from "../../utils/useSubmitGuard";
 
 interface OperationFormProps {
   existingOperations?: Operation[];
   initialData?: Operation | null;
-  onSubmit: (data: Omit<Operation, "id" | "createdAt" | "updatedAt">) => void;
+  onSubmit: (data: Omit<Operation, "id" | "createdAt" | "updatedAt">) => void | Promise<void>;
   onCancel: () => void;
 }
 
@@ -46,6 +47,7 @@ export function OperationForm({ existingOperations = [], initialData, onSubmit, 
   const initialSmv = initialData?.standardSmv !== undefined ? Number(initialData.standardSmv) : 0.5;
   const initialSec = Math.round(initialSmv * 60 * 10) / 10;
 
+  const submit = useSubmitGuard();
   const [secondsVal, setSecondsVal] = useState<number | string>(initialSec);
   const [smvVal, setSmvVal] = useState<number | string>(initialSmv);
 
@@ -140,16 +142,19 @@ export function OperationForm({ existingOperations = [], initialData, onSubmit, 
       ? finalSmv
       : (!isNaN(finalSec) && finalSec > 0 ? finalSec / 60 : 0.5);
 
-    onSubmit({
+    submit.run(() => onSubmit({
       ...formData,
       sequence: Number(formData.sequence) || 1,
       standardSmv: resolvedSmv,
       machineType: formData.machineType.trim() || "Single Needle Lockstitch",
-    });
+    }));
   };
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      {submit.error && (
+        <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-semibold">{submit.error}</div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Input
           label="Operation Code"
@@ -359,7 +364,7 @@ export function OperationForm({ existingOperations = [], initialData, onSubmit, 
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" className="bg-[#9C5B3C] hover:bg-[#854D33] text-white font-bold">
+        <Button type="submit" variant="primary" loading={submit.saving} disabled={submit.saving} className="bg-[#9C5B3C] hover:bg-[#854D33] text-white font-bold">
           {initialData ? "Update Operation" : "Create Operation"}
         </Button>
       </div>

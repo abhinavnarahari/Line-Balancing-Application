@@ -36,6 +36,7 @@ export function defaultRouteFor(role: UserRole): string {
     case "LINE_SUPERVISOR":
       return "/monitoring";
     case "PRODUCTION_MANAGER":
+    case "SYSTEM_ADMIN":
       return "/overall-dashboard";
     default:
       return "/line-balance";

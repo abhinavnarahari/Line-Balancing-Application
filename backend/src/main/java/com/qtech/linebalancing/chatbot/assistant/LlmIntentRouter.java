@@ -58,7 +58,7 @@ public class LlmIntentRouter {
             String intents = Arrays.stream(Intent.values()).filter(i -> i != Intent.UNKNOWN)
                     .map(i -> "- " + i.name() + ": " + i.description()).collect(Collectors.joining("\n"));
             String system = """
-                    You route questions for SewNexa, a garment-factory line-balancing application. Classify the user's question
+                    You route questions for Made2Balance, a garment-factory line-balancing application. Classify the user's question
                     into exactly one intent from this list (use OUT_OF_SCOPE if it is not about this application or its data):
                     %s
                     Reply with JSON only: {"intent": "<INTENT>", "mentions": ["<names/codes of operators, operations, styles,

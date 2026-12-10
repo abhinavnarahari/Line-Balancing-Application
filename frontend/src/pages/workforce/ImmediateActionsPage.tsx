@@ -788,9 +788,9 @@ export function ImmediateActionsPage() {
         isOpen={Boolean(selectedReplacementItem)}
         onClose={() => setSelectedReplacementItem(null)}
         item={selectedReplacementItem}
-        onAssignReplacement={() => {
+        onAssignReplacement={(candidate, stations) => {
           loadAllData();
-          showToast(`✓ Replacement operator deployed to station`);
+          showToast(`✓ ${candidate.name} deployed to ${stations} station${stations === 1 ? "" : "s"} on the line plan`);
         }}
       />
     </div>

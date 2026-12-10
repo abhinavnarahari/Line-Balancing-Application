@@ -1,6 +1,7 @@
 import type { ImportTemplate } from "../../utils/excel";
 import { excelDateToIso, RowErrors } from "../../utils/importParsing";
 import type { CreateOrderDTO, OrderStatus, OrderType } from "./api";
+import { MAX_LINE_QUANTITY, MAX_ORDER_QUANTITY } from "./orderColours";
 
 /**
  * Order import layout: one row per size of an order. Rows with the same Order No make one order
@@ -97,6 +98,7 @@ export function parseOrderRows(
     if (!orderNo && !sizeText && !qtyText && !cell(row, "Style No")) return; // blank line
 
     if (orderNo && existing.has(orderNo.toUpperCase())) { errors.add(i, `Order ${orderNo} already exists`); return; }
+    if (orderNo.length > 50) { errors.add(i, `Order No can be at most 50 characters (got ${orderNo.length})`); return; }
 
     // Order-level fields
     const styleNo = cell(row, "Style No");
@@ -136,6 +138,9 @@ export function parseOrderRows(
       if (cell(row, "Plan to Complete Date") && !planDate) errors.add(i, `Plan to Complete Date is not a valid date (got "${cell(row, "Plan to Complete Date")}")`);
       if (orderDate && deliveryDate && deliveryDate < orderDate) errors.add(i, "Delivery Date is before the Order Date");
       if (orderDate && planDate && planDate < orderDate) errors.add(i, "Plan to Complete Date is before the Order Date");
+      if (deliveryDate && planDate && planDate > deliveryDate) errors.add(i, "Plan to Complete Date is after the Delivery Date");
+      if (cell(row, "Buyer").length > 150) errors.add(i, "Buyer can be at most 150 characters");
+      if (color.length > 100) errors.add(i, "Color can be at most 100 characters");
       if (!STATUSES.includes(status)) errors.add(i, `Status must be Planned, In Production, On Hold or Completed (got "${cell(row, "Status")}")`);
       if (orderType === null) errors.add(i, `Order Type must be Single colour or Multiple colours (got "${cell(row, "Order Type")}")`);
       const buyer = cell(row, "Buyer") || style?.buyer?.trim() || "";
@@ -172,6 +177,10 @@ export function parseOrderRows(
       errors.add(i, `Quantity must be a whole number above 0 (got "${qtyText}")`);
       return;
     }
+    if (qty > MAX_LINE_QUANTITY) {
+      errors.add(i, `Quantity can be at most ${MAX_LINE_QUANTITY.toLocaleString()} pcs (got ${qty.toLocaleString()})`);
+      return;
+    }
     // A later row may leave the colour blank (= the order's first colour); same colour + size rows are added up
     const lineColour = color || draft.color;
     const lineKey = `${lineColour.toUpperCase()}|${size.id}`;
@@ -180,6 +189,13 @@ export function parseOrderRows(
   });
 
   for (const d of drafts.values()) {
+    const total = [...d.qty.values()].reduce((n, l) => n + l.quantity, 0);
+    if (total > MAX_ORDER_QUANTITY) {
+      errors.add(d.firstRow, `Order ${d.orderNo || "(no order no)"} totals ${total.toLocaleString()} pcs; the maximum is ${MAX_ORDER_QUANTITY.toLocaleString()}`);
+    }
+    if ([...d.qty.values()].some(l => l.quantity > MAX_LINE_QUANTITY)) {
+      errors.add(d.firstRow, `Order ${d.orderNo || "(no order no)"} has a colour/size above ${MAX_LINE_QUANTITY.toLocaleString()} pcs`);
+    }
     const colours = new Set([...d.qty.values()].map(l => l.color.toUpperCase()));
     if (d.orderType === "SINGLE_COLOR" && colours.size > 1) {
       errors.add(d.firstRow, `Order ${d.orderNo || "(no order no)"} is Single colour but has ${colours.size} colours; use Multiple colours`);

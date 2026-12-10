@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { LoadErrorPanel } from "../../components/common/LoadErrorPanel";
 import { Plus, Users, Cpu, Gauge, AlertTriangle, Building } from "lucide-react";
 import { motion } from "framer-motion";
 import { PageHeader, RecentActivityLog } from "../../components/ui/PremiumUI";
@@ -12,10 +13,13 @@ import { exportToExcel, readFromExcel } from "../../utils/excel";
 import { LINES_TEMPLATE } from "../../utils/importTemplates";
 import { notifyMasterDataUpdated } from "../../utils/masterDataEvents";
 import { toLocalDateString } from "../../utils/date";
+import { getErrorMessage } from "../../lib/api";
+import { RowErrors } from "../../utils/importParsing";
 
 export function LinesPage() {
   const [lines, setLines] = useState<SewingLine[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingLine, setEditingLine] = useState<SewingLine | null>(null);
   const [inspectingLine, setInspectingLine] = useState<SewingLine | null>(null);
@@ -25,11 +29,13 @@ export function LinesPage() {
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await linesApi.getLines();
       setLines(data);
     } catch (err) {
       console.error("Failed to load sewing lines:", err);
+      setLoadError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -102,6 +108,7 @@ export function LinesPage() {
       loadData();
     } catch (err) {
       console.error("Failed to toggle line status:", err);
+      alert(getErrorMessage(err, "Failed to change the line status."));
     }
   };
 
@@ -119,7 +126,8 @@ export function LinesPage() {
       await loadData();
     } catch (err) {
       console.error("Failed to delete sewing line:", err);
-      alert("Failed to delete sewing line. Please check if any line plans or bulletins depend on it.");
+      // The server explains why (e.g. the line is used by plans/machines → deactivate it instead)
+      alert(getErrorMessage(err, "Failed to delete the sewing line."));
     } finally {
       setIsDeleting(false);
     }
@@ -154,41 +162,97 @@ export function LinesPage() {
 
   // Import from Excel
   const handleImport = async (file: File) => {
+    if (loadError) {
+      alert("The existing sewing lines could not be loaded, so the file can't be checked against them. Press Retry first.");
+      return;
+    }
+    let data: Record<string, any>[];
     try {
-      const data = await readFromExcel<any>(file);
-      for (const row of data) {
-        const lineCode = row["Line Code"] || row["lineCode"] || "";
-        const lineName = row["Line Name"] || row["lineName"] || "";
-        if (!lineName && !lineCode) continue;
-
-        await linesApi.createLine({
-          lineCode: String(lineCode).trim(),
-          lineName: String(lineName).trim() || `Line ${lineCode}`,
-          lineType: (row["Line Type"] || row["lineType"] || "PBS") as LineType,
-          floor: row["Floor / Location"] || row["floor"] || "",
-          department: row["Department"] || row["department"] || "",
-          supervisorName: row["Line Supervisor"] || row["supervisorName"] || "",
-          ieInCharge: row["IE In-Charge"] || row["ieInCharge"] || "",
-          qcInspector: row["QC Lead"] || row["qcInspector"] || "",
-          workstationCount: parseInt(row["Workstations"] || row["workstationCount"]) || 24,
-          operatorCount: parseInt(row["No. of Operators"] || row["operatorCount"]) || 20,
-          helperCount: parseInt(row["Floaters / Helpers"] || row["helperCount"]) || 2,
-          machineCount: parseInt(row["No. of Machines"] || row["machineCount"]) || 22,
-          workingHours: parseFloat(row["Working Hours"] || row["workingHours"]) || 8.0,
-          capacityPerDay: parseInt(row["Capacity/Day (pcs)"] || row["capacityPerDay"]) || 1000,
-          targetEfficiencyPercent: parseFloat(String(row["Target Efficiency %"] || row["targetEfficiencyPercent"]).replace("%", "")) || 85.0,
-          operationalStatus: (row["Operational Status"] || row["operationalStatus"] || "ACTIVE") as OperationalStatus,
-          currentStyle: row["Active Style"] || row["currentStyle"] || "",
-          currentBulletin: row["Active Bulletin"] || row["currentBulletin"] || "",
-          notes: row["Notes"] || row["notes"] || "",
-          active: row["Operational Status"] !== "IDLE",
-        });
-      }
-      await loadData();
-      alert("Commercial sewing lines imported successfully!");
+      data = await readFromExcel<Record<string, any>>(file);
     } catch (err) {
-      console.error(err);
-      alert("Failed to import sewing lines. Please verify Excel column formats.");
+      alert(`Could not read the file: ${getErrorMessage(err)}`);
+      return;
+    }
+    // Rows with neither a code nor a name are skipped, as before
+    const filled = data
+      .map((row, i) => ({ row, i }))
+      .filter(({ row }) => (row["Line Code"] || row["lineCode"] || row["Line Name"] || row["lineName"]));
+    if (filled.length === 0) {
+      alert("The file has no data rows.");
+      return;
+    }
+
+    // Validate every row first so a bad row doesn't leave a half-imported file
+    const errors = new RowErrors();
+    const seen = new Map<string, number>();
+    const rows = filled.map(({ row, i }) => {
+      const pick = (...keys: string[]) => {
+        for (const k of keys) {
+          const v = row[k];
+          if (v !== undefined && v !== null && String(v).trim() !== "") return String(v).trim();
+        }
+        return "";
+      };
+      // Blank keeps the usual default; anything else must be a valid number in range
+      const num = (label: string, raw: string, fallback: number, min: number, max: number, whole: boolean) => {
+        if (raw === "") return fallback;
+        const n = Number(raw.replace("%", ""));
+        if (!isFinite(n) || n < min || n > max || (whole && !Number.isInteger(n))) {
+          errors.add(i, `${label} must be ${whole ? "a whole number" : "a number"} from ${min} to ${max} (got "${raw}")`);
+          return fallback;
+        }
+        return n;
+      };
+      const lineCode = pick("Line Code", "lineCode");
+      const lineName = pick("Line Name", "lineName");
+      const key = lineCode.toUpperCase();
+      if (lineCode) {
+        if (seen.has(key)) errors.add(i, `Line Code ${lineCode} is repeated (also on row ${seen.get(key)! + 2})`);
+        else {
+          seen.set(key, i);
+          if (lines.some(l => l.lineCode.trim().toUpperCase() === key)) errors.add(i, `Line Code ${lineCode} already exists`);
+        }
+      }
+      const operationalStatus = pick("Operational Status", "operationalStatus") || "ACTIVE";
+      return {
+        lineCode,
+        lineName: lineName || `Line ${lineCode}`,
+        lineType: (pick("Line Type", "lineType") || "PBS") as LineType,
+        floor: pick("Floor / Location", "floor"),
+        department: pick("Department", "department"),
+        supervisorName: pick("Line Supervisor", "supervisorName"),
+        ieInCharge: pick("IE In-Charge", "ieInCharge"),
+        qcInspector: pick("QC Lead", "qcInspector"),
+        workstationCount: num("Workstations", pick("Workstations", "workstationCount"), 24, 1, 500, true),
+        operatorCount: num("No. of Operators", pick("No. of Operators", "operatorCount"), 20, 1, 500, true),
+        helperCount: num("Floaters / Helpers", pick("Floaters / Helpers", "helperCount"), 2, 0, 500, true),
+        machineCount: num("No. of Machines", pick("No. of Machines", "machineCount"), 22, 1, 500, true),
+        workingHours: num("Working Hours", pick("Working Hours", "workingHours"), 8.0, 0.5, 24, false),
+        capacityPerDay: num("Capacity/Day (pcs)", pick("Capacity/Day (pcs)", "capacityPerDay"), 1000, 1, 1000000, true),
+        targetEfficiencyPercent: num("Target Efficiency %", pick("Target Efficiency %", "targetEfficiencyPercent"), 85.0, 1, 100, false),
+        operationalStatus: operationalStatus as OperationalStatus,
+        currentStyle: pick("Active Style", "currentStyle"),
+        currentBulletin: pick("Active Bulletin", "currentBulletin"),
+        notes: pick("Notes", "notes"),
+        active: operationalStatus !== "IDLE",
+      };
+    });
+    if (!errors.ok) {
+      alert(`Nothing was imported. Fix these rows and try again:\n\n${errors.summary()}`);
+      return;
+    }
+
+    let imported = 0;
+    try {
+      for (const row of rows) {
+        await linesApi.createLine(row);
+        imported++;
+      }
+      alert(`${imported} sewing lines imported successfully.`);
+    } catch (err) {
+      alert(`Imported ${imported} of ${rows.length} sewing lines, then stopped at row ${filled[imported].i + 2}: ${getErrorMessage(err)}`);
+    } finally {
+      await loadData();
     }
   };
 
@@ -313,14 +377,15 @@ export function LinesPage() {
       </div>
 
       {/* ── Line Master Data Workspace ────────────────────────────── */}
-      <LineList
+      {loadError && <LoadErrorPanel what="sewing lines" message={loadError} onRetry={loadData} />}
+      {!loadError && <LineList
         lines={lines}
         loading={loading}
         onInspect={(line) => setInspectingLine(line)}
         onEdit={handleOpenEdit}
         onDelete={handleDeletePrompt}
         onToggleActive={handleToggleActive}
-      />
+      />}
 
       {/* ── Create / Edit Modal ───────────────────────────────────── */}
       <Modal
@@ -366,7 +431,7 @@ export function LinesPage() {
             <div className="space-y-1">
               <p className="font-bold">Are you sure you want to delete this sewing line?</p>
               <p className="text-rose-700">
-                You are about to delete <strong className="font-semibold">{deleteConfirm?.name}</strong>. All associated line configurations will be removed.
+                You are about to delete <strong className="font-semibold">{deleteConfirm?.name}</strong>. Only a line that isn't used by any plan, design or machine can be deleted; otherwise deactivate it instead.
               </p>
             </div>
           </div>

@@ -9,13 +9,13 @@ import { LINE_PLAN_TEMPLATE, applyLinePlanRows, pickPlanBlock } from "../../feat
 import { readFromExcel } from "../../utils/excel";
 import * as XLSX from "xlsx";
 import { lineRunsStyle, lineStyleNo } from "../../features/lines/lineStyle";
-import { ordersForLine, bestOrderForLine, orderFitForLine, checkPlanSave, type SelectionContext } from "../../features/line-balance/planSelection";
+import { ordersForLine, bestOrderForLine, orderFitForLine, checkPlanSave, operatorConflicts, takenByOtherReleasedPlans, defaultPlannedOrder, type SelectionContext } from "../../features/line-balance/planSelection";
 import {
   CheckCircle2, ChevronDown, Sparkles,
   Plus, Minus, X, Activity, Clock, ShieldAlert,
   Check, RefreshCw, Zap, Users, Cpu, Download, RotateCcw,
   Filter, Calendar, CalendarClock,
-  Gauge, TrendingUp, Layers, AlertTriangle,
+  Gauge, TrendingUp, Layers, AlertTriangle, AlertCircle,
   Network, Upload, Save
 } from "lucide-react";
 import { operationsApi, type Operation, type OperationAffinity } from "../../features/operations/api";
@@ -48,6 +48,8 @@ import { toLocalDateString } from "../../utils/date";
 import { loadFailed } from "../../components/common/GlobalErrorToaster";
 import { usePolling } from "../../utils/usePolling";
 import { toAllocationCounts } from "../../features/line-balance/allocations";
+import { bulletinForPlanOrStyle, bulletinsForStyle, pickBulletinForStyle } from "../../features/bulletins/bulletinChoice";
+import { useCanPlan } from "../../features/auth/AuthContext";
 
 
 // ─── Station Row Interface ───────────────────────────────────────────────────
@@ -72,6 +74,7 @@ interface LineBalancePageProps {
 
 export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
   const [searchParams] = useSearchParams();
+  const canPlan = useCanPlan();
   const location = useLocation();
   const navigate = useNavigate();
   const paramOrderId = searchParams.get("orderId");
@@ -254,7 +257,7 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
         setSelectedOrderId(prev => {
           if (prev && ords.some(o => String(o.id) === String(prev))) return prev;
           const match = paramOrderId ? ords.find(o => String(o.id) === String(paramOrderId)) : null;
-          const initialOrder = match || ords[0];
+          const initialOrder = match || defaultPlannedOrder(ords, plans || []) || ords[0];
           return String(initialOrder.id);
         });
       }
@@ -297,22 +300,19 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
       if (match) return match;
     }
     if (!selectedOrder) return null;
-    // 1. By styleId
-    const byStyle = bulletins.find(b => (b.styles || []).some(s => String(s.id) === String(selectedOrder.styleId)));
-    if (byStyle) return byStyle;
-    // 2. By styleNo
-    const byStyleNo = bulletins.find(b => (b.styles || []).some(s => s.styleNo?.toLowerCase() === selectedOrder.styleNo?.toLowerCase()));
-    if (byStyleNo) return byStyleNo;
-    return null;
+    // Shared rule: the style's published bulletin first; never archived or another style's
+    return pickBulletinForStyle(bulletins, { styleId: selectedOrder.styleId, styleNo: selectedOrder.styleNo });
   }, [bulletins, selectedOrder, selectedBulletinId]);
 
   // Bulletins linked to the selected order's style: the only link from an order to its operations
   const bulletinsForOrderStyle = useMemo(() => {
     if (!selectedOrder) return [];
-    return bulletins.filter(b => (b.styles || []).some(s =>
-      String(s.id) === String(selectedOrder.styleId) ||
-      (s.styleNo && selectedOrder.styleNo && s.styleNo.toLowerCase() === selectedOrder.styleNo.toLowerCase())));
-  }, [bulletins, selectedOrder]);
+    // Plannable bulletins of the style, best first (published → approved → draft; archived left out) …
+    const list = bulletinsForStyle(bulletins, { styleId: selectedOrder.styleId, styleNo: selectedOrder.styleNo });
+    // … plus the one in use, even if it has been archived since the plan was built
+    if (selectedBulletin && !list.some(b => String(b.id) === String(selectedBulletin.id))) list.push(selectedBulletin);
+    return list;
+  }, [bulletins, selectedOrder, selectedBulletin]);
 
   // How many open orders are already planned on each line (completed orders don't count)
   const planCountByLine = useMemo(() => {
@@ -398,23 +398,24 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
           styleIds.includes(String(o.styleId)) ||
           (o.styleNo && styleNos.includes(o.styleNo.toLowerCase()))
         );
-        if (matchingOrder) {
+        // An explicit order (e.g. from Line Design's "Save Design & Balance Line") wins over the bulletin's first order
+        if (matchingOrder && !paramOrderId && !paramLineDesignId) {
           setSelectedOrderId(String(matchingOrder.id));
         }
       }
     }
-  }, [paramBulletinId, bulletins, orders]);
+  }, [paramBulletinId, bulletins, orders, paramOrderId, paramLineDesignId]);
 
   // When order changes and no explicit bulletinId was forced via URL, auto-align selectedBulletinId
   useEffect(() => {
     if (selectedOrder && bulletins.length > 0 && !paramBulletinId) {
-      const b = bulletins.find(x =>
-        (x.styles || []).some(s => String(s.id) === String(selectedOrder.styleId) || (s.styleNo && s.styleNo.toLowerCase() === selectedOrder.styleNo?.toLowerCase()))
-      );
-      // No bulletin for this order's style: clear it rather than keep showing (and saving) the previous style's operations
+      // A saved plan keeps the bulletin it was built on (a later draft/revision must not switch it);
+      // otherwise the style's published bulletin. None → clear rather than keep the previous style's operations.
+      const savedPlan = allLinePlans.find(p => String(p.orderId) === String(selectedOrder.id));
+      const b = bulletinForPlanOrStyle(bulletins, savedPlan, { styleId: selectedOrder.styleId, styleNo: selectedOrder.styleNo });
       setSelectedBulletinId(b ? String(b.id) : "");
     }
-  }, [selectedOrder, bulletins, paramBulletinId]);
+  }, [selectedOrder, bulletins, paramBulletinId, allLinePlans]);
 
 
 
@@ -1133,15 +1134,22 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
     ? Math.round((liveDynamicTaktSecs * plannedEfficiencyFraction) * 100) / 100
     : (baselineDesignPitchSecs > 0 ? baselineDesignPitchSecs : 0);
 
-  // Operational Active Takt Time (Continuously dynamic in real-time)
-  const taktTimeSecs = liveDynamicTaktSecs > 0
-    ? liveDynamicTaktSecs
-    : (baselineDesignTaktSecs > 0 ? baselineDesignTaktSecs : 51.4);
+  // Design takt: the day's available time ÷ the day's target (fixed for the day). Staffing advice, bottlenecks,
+  // Auto-Balance and the chart use it. The live pace for the time left (liveDynamicTaktSecs) is shown separately as
+  // "catch-up pace": late in a shift it gets tiny and used to ask for e.g. +18 operators per station.
+  const designTaktSecs = taktMode === "DELIVERY"
+    ? (liveDeliveryTaktSecs > 0 ? liveDeliveryTaktSecs : baselineDesignTaktSecs)
+    : (activeShiftTarget > 0 ? Math.round((dailyNetWorkingSecs / activeShiftTarget) * 100) / 100 : baselineDesignTaktSecs);
+  const taktTimeSecs = designTaktSecs > 0
+    ? designTaktSecs
+    : (liveDynamicTaktSecs > 0 ? liveDynamicTaktSecs : 51.4);
 
-  // Operational Active Pitch Time (Continuously dynamic in real-time)
-  const designedPitchTimeSecs = liveDynamicPitchSecs > 0
-    ? liveDynamicPitchSecs
-    : (baselineDesignPitchSecs > 0 ? baselineDesignPitchSecs : (taktTimeSecs > 0 ? Math.round(taktTimeSecs * plannedEfficiencyFraction * 100) / 100 : 41.1));
+  const designedPitchTimeSecs = designTaktSecs > 0
+    ? Math.round(taktTimeSecs * plannedEfficiencyFraction * 100) / 100
+    : (liveDynamicPitchSecs > 0 ? liveDynamicPitchSecs : (baselineDesignPitchSecs > 0 ? baselineDesignPitchSecs : 41.1));
+
+  // Pace needed to finish the remaining pieces in the time left (information only)
+  const catchUpTaktSecs = liveDynamicTaktSecs;
 
   // Operational Active Daily Target
   const requiredDailyTarget = taktMode === "DELIVERY" ? plannedPaceDailyTarget : activeShiftTarget;
@@ -1327,11 +1335,9 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
       // Real Operator Pool effective speed multiplier:
       // Evaluates real skill ratings and calibrated affinity transfers across assigned operators
       let totalAssignedEfficiency = 0;
+      const staffedCount = s.operatorIds.filter(Boolean).length;
       s.operatorIds.forEach(id => {
-        if (!id) {
-          totalAssignedEfficiency += 1.0; // Standard benchmark pace if slot unfilled
-          return;
-        }
+        if (!id) return; // an empty seat adds no capacity (it used to count as a standard operator)
         // Check direct skill rating
         const direct = getOperatorSkill(id, s.operationId);
         if (direct) {
@@ -1354,10 +1360,11 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
         totalAssignedEfficiency += (bestAffEff > 0 ? bestAffEff : 0.70);
       });
 
-      const effectiveTimeSecs = totalAssignedEfficiency > 0 
-        ? Math.round((smvSeconds / totalAssignedEfficiency) * 10) / 10 
+      // Unstaffed station: its cycle is shown for one standard operator (the design need), but it produces nothing
+      const effectiveTimeSecs = totalAssignedEfficiency > 0
+        ? Math.round((smvSeconds / totalAssignedEfficiency) * 10) / 10
         : smvSeconds / allocatedOps;
-      const capacityPerHour = effectiveTimeSecs > 0 ? Math.round(3600 / effectiveTimeSecs) : 0;
+      const capacityPerHour = staffedCount > 0 && effectiveTimeSecs > 0 ? Math.round(3600 / effectiveTimeSecs) : 0;
       const capacityPerShift = Math.round(capacityPerHour * shiftHours);
       const matchedCumulative = stationActuals.find(
         a => a.stationNum === s.stationNum && String(a.operationId) === String(s.operationId)
@@ -1382,10 +1389,13 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
       if (taktMode === "DELIVERY") {
         remainingPieces = Math.max(0, totalOrderQuantity - actualOutputTillDate);
         const availableSecs = Math.max(1, liveAvailableProductionSecs);
-        
-        dynamicTaktSecs = remainingPieces > 0 && availableSecs > 0
-          ? Math.round((availableSecs / remainingPieces) * 10) / 10
-          : 0;
+
+        // No time left (overdue): show the base takt instead of a meaningless 0.0 s/pc
+        dynamicTaktSecs = liveAvailableProductionSecs <= 0 || deliveryPaceUnavailable
+          ? taktTimeSecs
+          : remainingPieces > 0 && availableSecs > 0
+            ? Math.round((availableSecs / remainingPieces) * 10) / 10
+            : 0;
 
         dynamicPitchSecs = dynamicTaktSecs > 0
           ? dynamicTaktSecs * plannedEfficiencyFraction
@@ -1424,15 +1434,15 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
             : (designedPitchTimeSecs > 0 ? Math.max(1, Math.ceil(smvSeconds / designedPitchTimeSecs)) : 1);
       }
 
+      // Staffing advice uses the design pitch (not the live catch-up pace)
+      dynamicRequiredOps = remainingPieces === 0 ? 0 : (designedPitchTimeSecs > 0 ? Math.max(1, Math.ceil(smvSeconds / designedPitchTimeSecs)) : 1);
       const requiredOps = dynamicRequiredOps;
       const gap = allocatedOps - requiredOps;
       const isBottleneck = dynamicPitchSecs > 0
-        ? effectiveTimeSecs > dynamicPitchSecs
+        ? effectiveTimeSecs > designedPitchTimeSecs
         : (designedPitchTimeSecs > 0 && (effectiveTimeSecs > designedPitchTimeSecs || capacityPerHour < requiredDesignCapacity));
       const deficitPerHour = Math.max(0, Math.round(requiredDesignCapacity - capacityPerHour));
-      const loadPercent = dynamicPitchSecs > 0
-        ? Math.round((effectiveTimeSecs / dynamicPitchSecs) * 100)
-        : (designedPitchTimeSecs > 0 ? Math.round((effectiveTimeSecs / designedPitchTimeSecs) * 100) : 100);
+      const loadPercent = designedPitchTimeSecs > 0 ? Math.round((effectiveTimeSecs / designedPitchTimeSecs) * 100) : 100;
       const requiredSkillRating = s.requiredSkillRating || (bLine?.skillRatingRequired ? String(bLine.skillRatingRequired) : "ANY");
 
       const operatorNames = s.operatorIds
@@ -1521,7 +1531,10 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
   const totalLineSMVSecs = useMemo(() => stationMetrics.reduce((sum, s) => sum + s.smvSeconds, 0), [stationMetrics]);
   const totalTheoreticalManpower = taktTimeSecs > 0 ? totalLineSMVSecs / taktTimeSecs : 0;
   const totalPlannedManpower = designedPitchTimeSecs > 0 ? totalLineSMVSecs / designedPitchTimeSecs : totalTheoreticalManpower;
+  // Station seats (design: every station needs at least one) — used for balance efficiency
   const totalAllocatedOps = useMemo(() => stations.reduce((sum, s) => sum + Math.max(1, s.operatorIds.length), 0), [stations]);
+  // Operators actually assigned (people, not empty seats) — used for "allocated operators" and the deficit check
+  const totalAssignedOps = useMemo(() => stations.reduce((sum, s) => sum + s.operatorIds.filter(Boolean).length, 0), [stations]);
   const maxStationTimeSecs = useMemo(() => Math.max(...stationMetrics.map(m => m.effectiveTimeSecs), 0), [stationMetrics]);
   const bottleneckStations = useMemo(() => stationMetrics.filter(m => m.isBottleneck), [stationMetrics]);
   const bottleneckCount = bottleneckStations.length;
@@ -1543,7 +1556,7 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
           parts.push(`WIP Overflow: ${b.queueWip} pcs queue > ${b.wipThreshold} limit`);
         }
         if (b.isCycleBottleneck) {
-          parts.push(`Cycle: ${b.effectiveTimeSecs.toFixed(1)}s > ${taktTimeSecs.toFixed(1)}s Takt`);
+          parts.push(`Cycle: ${b.effectiveTimeSecs.toFixed(1)}s > ${designedPitchTimeSecs.toFixed(1)}s pitch`);
         }
         return `#${b.stationNum} ${b.operationName} (${parts.join(", ") || "Bottleneck"}; Cap: ${b.capacityPerHour} pcs/hr)`;
       })
@@ -1817,7 +1830,17 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
       setErrorMessage(`Plan not saved: ${check.errors.join(" ")}`);
       return;
     }
+    // One person can't be on two stations, or on another line's released plan
+    const conflicts = operatorConflicts(stations, allLinePlans, selectedOrder?.id,
+      id => { const o = operators.find(x => String(x.id) === String(id)); return o ? `${o.name} (${o.employeeId})` : `Operator #${id}`; });
+    if (conflicts.length > 0) {
+      setErrorMessage(`Plan not saved: ${conflicts.slice(0, 4).join(" ")}${conflicts.length > 4 ? " …" : ""}`);
+      return;
+    }
     if (check.confirm && !window.confirm(check.confirm)) return;
+    const emptyStations = stations.filter(st => !st.operatorIds.some(Boolean)).length;
+    if (release && emptyStations > 0 &&
+      !window.confirm(`${emptyStations} of ${stations.length} stations have no operator. Release the plan to the floor anyway?`)) return;
     const targetOrder = selectedOrder!;
     const shiftIdToUse = String(selectedShift!.id);
     const lineIdToUse = Number(selectedLine!.id);
@@ -1952,7 +1975,8 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
       return;
     }
     const block = pickPlanBlock(rows, operators, selectedLine?.lineCode);
-    const result = applyLinePlanRows(block.rows, stations, operators, selectedLine?.lineCode, block.offset);
+    const result = applyLinePlanRows(block.rows, stations, operators, selectedLine?.lineCode, block.offset,
+      takenByOtherReleasedPlans(allLinePlans, selectedOrder?.id));
     if (result.matchedStations === 0) {
       setErrorMessage(`Nothing was imported: no row matches an operation of ${selectedBulletin?.bulletinCode ?? "this plan's bulletin"}.`
         + (result.problems.length ? ` ${result.problems.slice(0, 3).join("; ")}` : ""));
@@ -1969,14 +1993,13 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
 
   const handleResetPlan = async () => {
     if (!selectedOrder || !selectedOrder.id) return;
-    if (!window.confirm("Are you sure you want to reset this line plan back to default operation bulletin / master operations?")) {
+    if (!window.confirm("Reset the stations on screen back to the operation bulletin defaults?\n\nThe saved plan is not changed until you press Save or Approve & Release.")) {
       return;
     }
     try {
-      await linePlanApi.deletePlanByOrderId(selectedOrder.id);
-      linePlanApi.getAllPlans().then(plans => setAllLinePlans(plans || [])).catch(() => {});
-      setSuccessMessage("Line plan reset to defaults.");
-      setTimeout(() => setSuccessMessage(""), 4000);
+      // Screen only: nothing is deleted. The saved plan stays as it is until the user saves the reset layout.
+      setSuccessMessage("Stations reset to the bulletin defaults on screen. Press Save to keep this layout; the saved plan is unchanged until then.");
+      setTimeout(() => setSuccessMessage(""), 6000);
 
       // Re-initialize stations
       if (selectedBulletin && selectedBulletin.lines && selectedBulletin.lines.length > 0) {
@@ -2000,8 +2023,7 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
               requiredSkillRating: line.skillRatingRequired ? String(line.skillRatingRequired) : (op?.skillLevelRequired || op?.skillLevel || op?.defaultSkillRating ? String(op.skillLevelRequired || op.skillLevel || op.defaultSkillRating) : "3"),
             };
           });
-        setStationRows(rows);
-        stationsDirtyRef.current = false;
+        setStations(rows); // marks the screen as having unsaved changes so the saved plan isn't reloaded over it
       } else if (operations.length > 0) {
         const rows: StationRow[] = operations
           .filter(o => o.active)
@@ -2020,8 +2042,7 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
               requiredSkillRating: (op?.skillLevelRequired || op?.skillLevel || op?.defaultSkillRating) ? String(op.skillLevelRequired || op.skillLevel || op.defaultSkillRating) : "3",
             };
           });
-        setStationRows(rows);
-        stationsDirtyRef.current = false;
+        setStations(rows); // marks the screen as having unsaved changes so the saved plan isn't reloaded over it
       }
     } catch (e) {
       console.error("Failed to reset line plan:", e);
@@ -2078,7 +2099,7 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
         <div className="flex flex-wrap items-center gap-2">
           {/* Secondary: file and reset actions, grouped and quiet */}
           <div className="inline-flex items-stretch rounded-xl border border-[#E6DDCE] bg-white shadow-2xs overflow-hidden" role="group" aria-label="Plan file actions">
-            <button
+            {canPlan && <button
               type="button"
               onClick={() => setPlanImportOpen(true)}
               disabled={stations.length === 0}
@@ -2086,25 +2107,25 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
               title={stations.length === 0 ? "Select an order whose style has a bulletin first" : "Import operators per station from Excel into this plan"}
             >
               <Upload className="w-3.5 h-3.5" /> Import
-            </button>
+            </button>}
             <button
               type="button"
               onClick={handleExportPlan}
               disabled={stations.length === 0}
-              className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-[#5C4A3A] hover:bg-[#FAF7F2] border-l border-[#E6DDCE] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              className={`inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-[#5C4A3A] hover:bg-[#FAF7F2] ${canPlan ? "border-l border-[#E6DDCE]" : ""} cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed`}
               title="Export the line balancing sheet to Excel"
             >
               <Download className="w-3.5 h-3.5" /> Export
             </button>
-            <button
+            {canPlan && <button
               type="button"
               onClick={handleResetPlan}
               disabled={!selectedOrder}
               className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 border-l border-[#E6DDCE] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-              title="Reset the plan back to the bulletin's defaults"
+              title="Reset the stations on screen to the bulletin defaults (the saved plan changes only when you save)"
             >
               <RotateCcw className="w-3.5 h-3.5" /> Reset
-            </button>
+            </button>}
           </div>
           <ExcelImportDialog
             isOpen={planImportOpen}
@@ -2125,7 +2146,13 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
 
           <span className="hidden sm:block w-px h-6 bg-[#E6DDCE] mx-1" aria-hidden />
 
-          {/* Primary actions */}
+          {/* Primary actions (planners only; supervisors view the plan) */}
+          {!canPlan && (
+            <span className="inline-flex items-center h-9 px-3 text-xs font-semibold text-[#8C7E6E] bg-[#FAF7F2] border border-[#E6DDCE] rounded-xl" title="Line Supervisors can view plans; planners change and release them">
+              View only
+            </span>
+          )}
+          {canPlan && <>
           <Button
             variant="outline"
             onClick={handleAutoBalance}
@@ -2155,6 +2182,7 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
           >
             <CheckCircle2 className="w-3.5 h-3.5" /> Approve &amp; Release
           </Button>
+          </>}
         </div>
       </header>
 
@@ -2300,7 +2328,9 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
               }`}
             >
               <Filter className="w-3.5 h-3.5" />
-              <span>Present Only</span>
+              <span title={attendanceRecords.length === 0 ? "Attendance isn't marked yet today: unmarked operators are kept available for planning" : undefined}>
+                {attendanceRecords.length === 0 ? "Present / not marked" : "Present Only"}
+              </span>
               <span className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
                 filterPresentOnly ? "bg-emerald-200 text-emerald-900" : "bg-slate-100 text-slate-600"
               }`}>
@@ -2722,14 +2752,14 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
 
             <div className="my-2.5 flex items-baseline gap-2">
               <span className="text-3xl font-black text-[#221912] font-mono tracking-tight">
-                {totalAllocatedOps}
+                {totalAssignedOps}
               </span>
               <span className="text-xs font-semibold text-[#8C7E6E]">allocated operators</span>
             </div>
 
             <div className="pt-2 border-t border-[#E6DDCE]/50 flex items-center justify-between text-[11px] font-mono text-[#8C7E6E] gap-2">
-              <span className={totalAllocatedOps >= totalPlannedManpower ? "text-emerald-700 font-bold" : "text-amber-700 font-bold"}>
-                {totalAllocatedOps >= totalPlannedManpower ? "✓ Design Capacity Met" : `⚠️ ${Math.max(0, Math.ceil(totalPlannedManpower - totalAllocatedOps))} Ops Deficit`}
+              <span className={totalAssignedOps >= totalPlannedManpower ? "text-emerald-700 font-bold" : "text-amber-700 font-bold"}>
+                {totalAssignedOps >= totalPlannedManpower ? "✓ Design Capacity Met" : `⚠️ ${Math.max(0, Math.ceil(totalPlannedManpower - totalAssignedOps))} Ops Deficit`}
               </span>
               <span title={`Theoretical: ${totalTheoreticalManpower.toFixed(1)} ops, Planned @ ${plannedEfficiency}%: ${totalPlannedManpower.toFixed(1)} ops`}>
                 Plan: <strong className="text-[#221912] font-bold">{totalPlannedManpower.toFixed(1)}</strong> ({totalTheoreticalManpower.toFixed(1)} theor)
@@ -2863,7 +2893,7 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
               <span className={remainingShiftBalance === 0 ? "text-emerald-700 font-bold" : "text-slate-600"}>
                 {remainingShiftBalance === 0 ? "✓ Shift Target Achieved" : `Balance: ${remainingShiftBalance} pcs`}
               </span>
-              <span>{totalAllocatedOps} Ops (Plan: {totalPlannedManpower.toFixed(1)})</span>
+              <span>{totalAssignedOps} Ops (Plan: {totalPlannedManpower.toFixed(1)})</span>
             </div>
           </div>
         </div>
@@ -2880,6 +2910,20 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
       )}
 
       {/* ── 3. Bottleneck Alert Banner ────────────────────────────── */}
+      {/* Catch-up pace for the time left — information only; staffing advice above uses the design takt */}
+      {catchUpTaktSecs > 0 && stations.length > 0 && Math.abs(catchUpTaktSecs - taktTimeSecs) >= 0.5 && (
+        <div className={`p-3.5 rounded-2xl border text-xs flex items-start gap-2.5 ${catchUpTaktSecs < maxStationTimeSecs ? "bg-amber-50 border-amber-200 text-amber-900" : "bg-[#FAF7F2] border-[#E6DDCE] text-[#5C4D3E]"}`}>
+          <Clock className="w-4 h-4 shrink-0 mt-px" />
+          <p>
+            <strong>Catch-up pace:</strong> to make the remaining{" "}
+            {(taktMode === "DELIVERY" ? remainingOrderBalance : remainingShiftBalance).toLocaleString()} pcs in the time left, the line needs{" "}
+            <strong>{catchUpTaktSecs.toFixed(1)} s/pc</strong> ({Math.round(3600 / catchUpTaktSecs).toLocaleString()} pcs/hr), against a design takt of{" "}
+            {taktTimeSecs.toFixed(1)} s.
+            {catchUpTaktSecs < maxStationTimeSecs && <> This is faster than the current slowest station ({maxStationTimeSecs.toFixed(1)} s), so it can't be reached with this layout — review the target or add capacity.</>}
+          </p>
+        </div>
+      )}
+
       {bottleneckCount > 0 ? (
         <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-3.5 shadow-xs">
           <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
@@ -2888,7 +2932,7 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
               Line Balancing Alert: {bottleneckCount} Bottleneck Operation{bottleneckCount > 1 ? "s" : ""} Detected (Pace &amp; WIP Buffer Limits)
             </h4>
             <p className="text-rose-700">
-              The stations below have exceeded operating constraints (cycle time &gt; <strong>{taktTimeSecs.toFixed(1)}s Takt</strong> and/or queued inventory &gt; <strong>WIP Threshold limit</strong>). This causes line starvation and delivery delay risks:
+              The stations below have exceeded operating constraints (cycle time &gt; <strong>{designedPitchTimeSecs.toFixed(1)}s pitch time</strong> and/or queued inventory &gt; <strong>WIP Threshold limit</strong>). This causes line starvation and delivery delay risks:
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
               {bottleneckStations.map(b => (
@@ -2913,14 +2957,24 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
             </div>
           </div>
         </div>
+      ) : stations.length === 0 || totalAssignedOps === 0 || stations.some(st => !st.operatorIds.some(Boolean)) ? (
+        // Nothing to judge yet: no operations, or stations still without operators — don't claim "perfectly balanced"
+        <div className="p-4 bg-[#FAF7F2] border border-[#E6DDCE] rounded-2xl flex items-center gap-3 shadow-xs">
+          <AlertCircle className="w-5 h-5 text-[#8C7E6E] shrink-0" />
+          <p className="text-xs text-[#5C4D3E]">
+            {stations.length === 0
+              ? "No operations to balance yet: this order's style has no operation bulletin."
+              : `${stations.filter(st => !st.operatorIds.some(Boolean)).length} of ${stations.length} stations have no operator yet. Assign operators (or use Auto-Balance) to check the balance.`}
+          </p>
+        </div>
       ) : (
         <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between shadow-xs">
           <div className="flex items-center gap-3">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <div>
-              <h4 className="font-bold text-emerald-900 text-sm">Line is Perfectly Balanced for Delivery Deadline!</h4>
+              <h4 className="font-bold text-emerald-900 text-sm">Every station is within the pitch time</h4>
               <p className="text-xs text-emerald-700">
-                All station cycle times are within Takt Time (<strong>{taktTimeSecs.toFixed(1)} sec</strong>). Daily required output of <strong>{requiredDailyTarget.toLocaleString()} pcs/day</strong> ({totalOrderQuantity.toLocaleString()} pcs total order) is fully on schedule.
+                All station cycle times are within the pitch time (<strong>{designedPitchTimeSecs.toFixed(1)} sec</strong>; takt {taktTimeSecs.toFixed(1)} sec). Daily required output of <strong>{requiredDailyTarget.toLocaleString()} pcs/day</strong> ({totalOrderQuantity.toLocaleString()} pcs total order) is fully on schedule.
               </p>
             </div>
           </div>
@@ -3263,6 +3317,7 @@ export function LineBalancePage({ fixedMode }: LineBalancePageProps = {}) {
                                     operationId={row.operationId}
                                     getOperatorSkill={getOperatorSkill}
                                     getOperatorAttendance={getOperatorAttendance}
+                                    isAttendanceMarked={id => attendanceRecords.some(a => String(a.operatorId) === String(id))}
                                     requiredSkillRating={String(row.requiredSkillRating || "ANY")}
                                     slotIndex={slotIdx}
                                     totalSlots={row.operatorIds.length}

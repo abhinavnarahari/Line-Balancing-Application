@@ -32,6 +32,8 @@ interface BulletinDetailModalProps {
   onClone: (bulletin: OperationBulletin) => void;
   onDelete: (bulletin: OperationBulletin) => void;
   onRefresh: () => void;
+  /** View only (Line Supervisor): no status change, edit, clone or delete. */
+  readOnly?: boolean;
 }
 
 export function BulletinDetailModal({
@@ -42,6 +44,7 @@ export function BulletinDetailModal({
   onClone,
   onDelete,
   onRefresh,
+  readOnly = false,
 }: BulletinDetailModalProps) {
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -223,7 +226,7 @@ export function BulletinDetailModal({
               <div className="relative inline-flex items-center">
                 <select
                   value={bulletin.status}
-                  disabled={updatingStatus}
+                  disabled={updatingStatus || readOnly}
                   onChange={(e) => handleStatusChange(e.target.value as BulletinStatus)}
                   className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border cursor-pointer focus:outline-hidden transition-all shadow-2xs ${
                     bulletin.status === "PUBLISHED" || bulletin.status === "RELEASED"
@@ -456,14 +459,14 @@ export function BulletinDetailModal({
         {/* ── 3. Footer Actions Bar ────────────────────────────────────── */}
         <div className="bg-white border-t border-[#E6DDCE] px-6 py-3.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-2">
-            <button
+            {!readOnly && <button
               type="button"
               onClick={() => onDelete(bulletin)}
               className="px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 border border-rose-200 rounded-xl transition-all cursor-pointer flex items-center gap-1.5"
             >
               <Trash2 className="w-3.5 h-3.5 text-rose-600" />
               <span>Delete Bulletin</span>
-            </button>
+            </button>}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -476,6 +479,7 @@ export function BulletinDetailModal({
               <span>Export Excel (IE Sheet)</span>
             </button>
 
+            {!readOnly && <>
             <button
               type="button"
               onClick={() => onClone(bulletin)}
@@ -502,6 +506,7 @@ export function BulletinDetailModal({
                 </>
               )}
             </button>
+            </>}
 
             <Link
               to={`/line-balance?bulletinId=${bulletin.id}`}

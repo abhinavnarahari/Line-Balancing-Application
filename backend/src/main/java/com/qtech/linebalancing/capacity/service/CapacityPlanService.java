@@ -75,19 +75,24 @@ public class CapacityPlanService {
                 ? req.getTotalSmvMinutes()
                 : (bulletin != null ? bulletin.getTotalSmv().doubleValue() : 15.0);
 
+        // Exact shift minutes and the shift's own break (default 60, as on the planning screen) — not whole hours
         int shiftHours = 8;
-        int breakMins = (shift != null && shift.getBreakDurationMinutes() != null) ? shift.getBreakDurationMinutes() : 30;
+        Integer shiftMinutes = null;
+        int breakMins = (shift != null && shift.getBreakDurationMinutes() != null) ? shift.getBreakDurationMinutes() : 60;
         if (shift != null && shift.getStartTime() != null && shift.getEndTime() != null) {
             long mins = java.time.Duration.between(shift.getStartTime(), shift.getEndTime()).toMinutes();
-            if (mins < 0) mins += 1440; // overnight
+            if (mins <= 0) mins += 1440; // overnight
             shiftHours = (int) Math.max(1, mins / 60);
+            shiftMinutes = (int) mins;
         }
 
         var calcResult = calculationService.calculate(CapacityCalculationService.CapacityCalculationRequest.builder()
                 .orderQuantity(req.getOrderQuantity() != null ? req.getOrderQuantity() : order.getTotalQuantity())
                 .availableDays(req.getAvailableDays() != null ? req.getAvailableDays() : 1)
                 .shiftHours(shiftHours)
+                .shiftMinutes(shiftMinutes)
                 .breakMinutes(breakMins)
+                .targetShiftOutput(req.getTargetShiftOutput())
                 .targetHourlyOutput(req.getTargetHourlyOutput())
                 .plannedEfficiency(req.getPlannedEfficiency())
                 .totalSmvMinutes(totalSmv)
@@ -114,7 +119,7 @@ public class CapacityPlanService {
                 .requiredDesignCapacity(calcResult.getRequiredDesignCapacityPerHour())
                 .designedPitchSecs(calcResult.getDesignedPitchSecs())
                 .theoreticalManpower(calcResult.getTheoreticalManpower())
-                .plannedManpower(calcResult.getPlannedManpower())
+                .plannedManpower(Math.ceil(calcResult.getPlannedManpower())) // whole operators
                 .status("ACTIVE")
                 .build();
 
@@ -151,19 +156,24 @@ public class CapacityPlanService {
                 ? req.getTotalSmvMinutes()
                 : (bulletin != null ? bulletin.getTotalSmv().doubleValue() : (plan.getTotalSmvMinutes() > 0 ? plan.getTotalSmvMinutes() : 15.0));
 
+        // Exact shift minutes and the shift's own break (default 60, as on the planning screen) — not whole hours
         int shiftHours = 8;
-        int breakMins = (shift != null && shift.getBreakDurationMinutes() != null) ? shift.getBreakDurationMinutes() : 30;
+        Integer shiftMinutes = null;
+        int breakMins = (shift != null && shift.getBreakDurationMinutes() != null) ? shift.getBreakDurationMinutes() : 60;
         if (shift != null && shift.getStartTime() != null && shift.getEndTime() != null) {
             long mins = java.time.Duration.between(shift.getStartTime(), shift.getEndTime()).toMinutes();
-            if (mins < 0) mins += 1440; // overnight
+            if (mins <= 0) mins += 1440; // overnight
             shiftHours = (int) Math.max(1, mins / 60);
+            shiftMinutes = (int) mins;
         }
 
         var calcResult = calculationService.calculate(CapacityCalculationService.CapacityCalculationRequest.builder()
                 .orderQuantity(req.getOrderQuantity() != null ? req.getOrderQuantity() : order.getTotalQuantity())
                 .availableDays(req.getAvailableDays() != null ? req.getAvailableDays() : 1)
                 .shiftHours(shiftHours)
+                .shiftMinutes(shiftMinutes)
                 .breakMinutes(breakMins)
+                .targetShiftOutput(req.getTargetShiftOutput())
                 .targetHourlyOutput(req.getTargetHourlyOutput())
                 .plannedEfficiency(req.getPlannedEfficiency())
                 .totalSmvMinutes(totalSmv)
@@ -184,7 +194,7 @@ public class CapacityPlanService {
         plan.setRequiredDesignCapacity(calcResult.getRequiredDesignCapacityPerHour());
         plan.setDesignedPitchSecs(calcResult.getDesignedPitchSecs());
         plan.setTheoreticalManpower(calcResult.getTheoreticalManpower());
-        plan.setPlannedManpower(calcResult.getPlannedManpower());
+        plan.setPlannedManpower(Math.ceil(calcResult.getPlannedManpower())) /* whole operators */;
 
         CapacityPlan saved = capacityPlanRepository.save(plan);
         log.info("Updated capacity plan '{}' (id={})", saved.getPlanCode(), saved.getId());

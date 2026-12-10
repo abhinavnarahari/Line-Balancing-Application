@@ -21,6 +21,7 @@ import type { Machine } from "../machines/api";
 import type { AttendanceRecord } from "../attendance/api";
 import type { Shift } from "../shifts/types";
 import type { OperatorTimesheet24h, PieceProductionLog } from "../production-logs/api";
+import { needsManning, vacantPlanStations } from "./lineManning";
 
 /**
  * Indexes line plans by line ID and line Code, prioritizing active plans and higher IDs.
@@ -81,6 +82,10 @@ export interface LiveProductionSnapshot {
   activeShift: Shift | null;
   shiftHours: number;
   netWorkingMinutes: number;
+  /** Earned ÷ worked minutes from today's logs (%); null when nothing is logged yet */
+  measuredEfficiencyPercent: number | null;
+  /** Rejects ÷ pieces checked (good + rejects) across all operations today (%); null when nothing is logged */
+  rejectRatePercent: number | null;
   perLineProduction: PerLineProductionSummary[];
   hourlyTrend: { hour: number; hourLabel: string; good: number; reject: number; target: number }[];
 }
@@ -139,6 +144,8 @@ export interface WorkforceSnapshot {
   totalInactive: number;
   presentToday: number;
   absentToday: number;
+  /** Operators with an attendance mark today (0 = attendance not taken yet) */
+  attendanceMarked: number;
   seatedCount: number;
   unallocatedCount: number;
   seatedPercent: number;
@@ -184,6 +191,8 @@ export interface PlantKPIs {
   totalLines: number;
   runningLines: number;
   avgLineEfficiency: number;
+  /** Measured plant efficiency today (earned ÷ worked minutes, %); null when nothing is logged */
+  measuredEfficiency: number | null;
   effectiveBulletins: number;
   totalOperators: number;
   activeOperators: number;
@@ -317,6 +326,7 @@ export function computePlantKPIs(
     totalLines,
     runningLines,
     avgLineEfficiency,
+    measuredEfficiency: liveProd?.measuredEfficiencyPercent ?? null,
     effectiveBulletins: publishedBulletins.length,
     totalOperators,
     activeOperators,
@@ -445,7 +455,7 @@ export function computeOrderPipeline(
       return {
         id: order.id ?? order.orderNo,
         orderNo: order.orderNo,
-        buyer: order.buyer || "Standard Buyer",
+        buyer: order.buyer || "—",
         styleNo: order.styleNo || (order.styleId ? `Style #${order.styleId}` : "Basic Style"),
         styleId: order.styleId,
         totalQuantity: Number(qty) || 0,
@@ -496,17 +506,12 @@ export function computeLineStatusGrid(
     const manningPercent =
       requiredOps > 0 ? Math.min(100, Math.round((deployedOps / requiredOps) * 100)) : 0;
 
-    const vacantStations = Math.max(0, requiredOps - deployedOps);
+    // Shared definition (lineManning.ts): needs manning = released plan with stations that have no operator
+    const vacantStations = hasPlan ? vacantPlanStations(plan) : 0;
 
     let status: LineStatusSummary["status"] = "No Plan";
     if (hasPlan) {
-      if (deployedOps === 0 || manningPercent < 40) {
-        status = "Needs Attention";
-      } else if (manningPercent < 80) {
-        status = "Ramping Up";
-      } else {
-        status = "Running";
-      }
+      status = needsManning({ hasPlan, vacantStations }) ? "Needs Attention" : "Running";
     }
 
     // Design & Target Efficiencies
@@ -556,10 +561,10 @@ export function computeWorkforceSnapshot(
   const totalInactive = totalRegistered - totalActive;
 
   // Attendance metrics
-  const presentCount = attendance.filter((a) => a.status === "PRESENT").length;
-  const absentCount = attendance.filter((a) => a.status === "ABSENT" || a.status === "ON_LEAVE").length;
-  const presentToday = attendance.length > 0 ? presentCount : Math.round(totalActive * 0.94);
-  const absentToday = attendance.length > 0 ? absentCount : totalActive - presentToday;
+  // Real marks only: no estimate when attendance hasn't been taken yet (it used to show 94% of the workforce)
+  const presentToday = attendance.filter((a) => a.status === "PRESENT" || a.status === "LATE" || a.status === "HALF_DAY").length;
+  const absentToday = attendance.filter((a) => a.status === "ABSENT" || a.status === "ON_LEAVE").length;
+  const attendanceMarked = attendance.length;
 
   // Seated from active line plans
   const seatedIds = new Set<string>();
@@ -613,6 +618,7 @@ export function computeWorkforceSnapshot(
     totalInactive,
     presentToday,
     absentToday,
+    attendanceMarked,
     seatedCount,
     unallocatedCount,
     seatedPercent,
@@ -686,7 +692,16 @@ export function computePlantAlerts(
       type: "CRITICAL_DELIVERY",
       severity: "critical",
       title: `${criticalOrders.length} Order${criticalOrders.length > 1 ? "s" : ""} at Critical Delivery Risk`,
-      description: `Orders ${criticalOrders.slice(0, 3).map((o) => o.orderNo).join(", ")} have upcoming ex-factory deadlines (< 7 days) and require immediate floor priority.`,
+      // Overdue orders are said to be overdue; only the rest are "due within 7 days"
+      description: (() => {
+        const overdue = criticalOrders.filter((o) => o.daysUntilDelivery < 0);
+        const dueSoon = criticalOrders.filter((o) => o.daysUntilDelivery >= 0);
+        const names = (list: typeof criticalOrders) => list.slice(0, 3).map((o) => o.orderNo).join(", ") + (list.length > 3 ? "…" : "");
+        const parts: string[] = [];
+        if (overdue.length) parts.push(`${names(overdue)} ${overdue.length === 1 ? "is" : "are"} past the ex-factory date`);
+        if (dueSoon.length) parts.push(`${names(dueSoon)} ${dueSoon.length === 1 ? "is" : "are"} due within 7 days`);
+        return `${parts.join("; ")} — needs immediate floor priority.`;
+      })(),
       actionText: "Inspect Orders",
       actionHref: "/orders",
     });
@@ -800,6 +815,12 @@ export function computeLiveProductionSnapshot(
   }
   const netWorkingMinutes = Math.max(60, grossShiftMins - breakMins);
   const shiftHours = Math.round((netWorkingMinutes / 60) * 10) / 10;
+  const [startH = 8, startM = 0] = (activeShift?.startTime || "08:00").split(":").map(Number);
+  // Hours elapsed since the shift's real start (not a fixed 08:00), between 1 and the shift length
+  const nowDate = new Date();
+  let sinceStartMins = nowDate.getHours() * 60 + nowDate.getMinutes() - (startH * 60 + startM);
+  if (sinceStartMins < 0) sinceStartMins += 24 * 60;
+  const hoursSinceShiftStart = Math.max(1, Math.min(shiftHours, sinceStartMins / 60));
 
   // Plan maps
   const planByLineId = indexActiveLinePlans(linePlans);
@@ -872,17 +893,12 @@ export function computeLiveProductionSnapshot(
 
     const actualTotal = actualGood + actualReject;
     const attainmentPercent = targetDailyPcs > 0 ? Math.min(100, Math.round((actualGood / targetDailyPcs) * 100)) : 0;
-    const runRatePerHour = shiftHours > 0 ? Math.round(actualGood / Math.max(1, (new Date().getHours() - 8) || 1)) : 0;
+    const runRatePerHour = shiftHours > 0 ? Math.round(actualGood / hoursSinceShiftStart) : 0;
 
-    const requiredOps = Number(line.operatorCount) || 12;
-    const deployedOps = plan ? (plan.assignments || []).filter((a) => a.operatorId != null).length : 0;
-    const manningPercent = requiredOps > 0 ? Math.min(100, Math.round((deployedOps / requiredOps) * 100)) : 0;
 
     let status: PerLineProductionSummary["status"] = "No Plan";
     if (hasPlan) {
-      if (deployedOps === 0 || manningPercent < 40) status = "Needs Attention";
-      else if (manningPercent < 80) status = "Ramping Up";
-      else status = "Running";
+      status = needsManning({ hasPlan, vacantStations: vacantPlanStations(plan) }) ? "Needs Attention" : "Running";
     }
 
     const efficiencyPercent = Number(line.targetEfficiencyPercent) || (plan?.plannedEfficiency ? Number(plan.plannedEfficiency) : 82.5);
@@ -920,8 +936,15 @@ export function computeLiveProductionSnapshot(
     dailyPlannedTarget > 0 ? Math.min(100, Math.round((totalGoodToday / dailyPlannedTarget) * 100)) : 0;
 
   // Current live hourly run-rate across whole factory
-  const elapsedWorkingHours = Math.max(1, Math.min(shiftHours, new Date().getHours() >= 8 ? new Date().getHours() - 8 : 1));
-  const liveHourlyRunRate = Math.round(totalGoodToday / elapsedWorkingHours);
+  const liveHourlyRunRate = Math.round(totalGoodToday / hoursSinceShiftStart);
+
+  // Measured efficiency and reject rate from today's operator timesheets (every operation pass)
+  const earnedMins = timesheetData.reduce((s2, r) => s2 + (Number(r.totalEarnedMinutes) || 0), 0);
+  const workedMins = timesheetData.reduce((s2, r) => s2 + (Number(r.totalWorkMinutes) || 0), 0);
+  const passGood = timesheetData.reduce((s2, r) => s2 + (Number(r.totalGood) || 0), 0);
+  const passReject = timesheetData.reduce((s2, r) => s2 + (Number(r.totalReject) || 0), 0);
+  const measuredEfficiencyPercent = workedMins > 0 ? Math.round((earnedMins / workedMins) * 1000) / 10 : null;
+  const rejectRatePercent = passGood + passReject > 0 ? Math.round((passReject / (passGood + passReject)) * 10000) / 100 : null;
 
   // Hourly trend
   const hourlyTrend = Array.from({ length: 9 }, (_, i) => {
@@ -970,6 +993,8 @@ export function computeLiveProductionSnapshot(
     activeShift,
     shiftHours,
     netWorkingMinutes,
+    measuredEfficiencyPercent,
+    rejectRatePercent,
     perLineProduction,
     hourlyTrend,
   };

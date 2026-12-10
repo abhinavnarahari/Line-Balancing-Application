@@ -45,6 +45,9 @@ import { useMasterDataSubscription } from "../../utils/masterDataEvents";
 import { toLocalDateString } from "../../utils/date";
 import { loadFailed } from "../../components/common/GlobalErrorToaster";
 import { usePolling } from "../../utils/usePolling";
+import { bulletinForPlanOrStyle, bulletinOfPlan } from "../../features/bulletins/bulletinChoice";
+import { finishedGarmentsForOrder } from "../../features/line-balance/orderProgress";
+import { defaultPlannedOrder } from "../../features/line-balance/planSelection";
 
 // 24 Hours array (0 to 23)
 const HOURS_24 = Array.from({ length: 24 }, (_, i) => i);
@@ -115,7 +118,7 @@ export function ProductionMonitoringPage() {
       // First pass finds the dates in the file, so runs already recorded on them can be detected
       const firstPass = parseProductionRows(rows, activeOperators, ops as Operation[], ords as Order[], [], selectedDate);
       const existing = (await Promise.all(firstPass.dates.map(d => pieceProductionApi.getLogs(d).catch(() => [])))).flat()
-        .map(l => ({ operatorId: l.operatorId, logDate: l.logDate, startTime: l.startTime, operationId: l.operationId }));
+        .map(l => ({ operatorId: l.operatorId, logDate: l.logDate, startTime: l.startTime, endTime: l.endTime, operationId: l.operationId }));
       const { runs, errors } = parseProductionRows(rows, activeOperators, ops as Operation[], ords as Order[], existing, selectedDate);
       if (!errors.ok) {
         alert(`Nothing was imported. Fix these rows and try again:\n\n${errors.summary()}`);
@@ -170,7 +173,7 @@ export function ProductionMonitoringPage() {
 
       if (ords.length > 0 && !selectedOrderId) {
         const match = paramOrderId ? ords.find(o => String(o.id) === String(paramOrderId)) : null;
-        const targetOrdId = String((match || ords[0]).id);
+        const targetOrdId = String((match || defaultPlannedOrder(ords, plans || []) || ords[0]).id);
         setSelectedOrderId(targetOrdId);
 
         const initialPlan = (plans || []).find(p => String(p.orderId) === targetOrdId && (!selectedLineId || selectedLineId === "ALL" || String(p.lineId) === String(selectedLineId)))
@@ -403,25 +406,9 @@ export function ProductionMonitoringPage() {
   // Map Planned Line Balance Stations from LinePlan
   const plannedStations = useMemo(() => {
     if (!linePlan || !linePlan.assignments || linePlan.assignments.length === 0) return [];
-    let styleBulletin = bulletins.find(b =>
-      (b.styles || []).some(s => String(s.id) === String(selectedOrder?.styleId))
-    );
-    if (!styleBulletin && selectedOrder?.styleNo) {
-      styleBulletin = bulletins.find(b =>
-        (b.styles || []).some(s => s.styleNo?.toLowerCase() === selectedOrder.styleNo?.toLowerCase())
-      );
-    }
-    if (!styleBulletin) {
-      for (const a of linePlan.assignments) {
-        if (a.bulletinLineId) {
-          const match = bulletins.find(b => (b.lines || []).some(l => String(l.id) === String(a.bulletinLineId)));
-          if (match) {
-            styleBulletin = match;
-            break;
-          }
-        }
-      }
-    }
+    // The bulletin the plan was built on (by its stations' bulletin lines); only if that can't be found, the style's
+    // published bulletin. A second bulletin/draft for the same style must not reshape the stations.
+    const styleBulletin = bulletinForPlanOrStyle(bulletins, linePlan, { styleId: selectedOrder?.styleId, styleNo: selectedOrder?.styleNo });
 
     const grouped: Record<string, {
       stationNum: number;
@@ -436,14 +423,15 @@ export function ProductionMonitoringPage() {
       isQcCheckpoint?: boolean;
     }> = {};
 
-    let seq = 1;
     (linePlan.assignments || []).forEach(a => {
       const opId = String(a.operationId);
       const bLine = styleBulletin?.lines.find(l => String(l.id) === String(a.bulletinLineId))
         || styleBulletin?.lines.find(l => String(l.operationId) === opId);
-      
-      const stnNum = bLine?.sequence ? Number(bLine.sequence) : (seq++);
-      const stnKey = `stn_${stnNum}`;
+
+      // Stations are keyed by their bulletin sequence; a station that can't be matched gets its own key (by bulletin
+      // line / operation) so it never merges into a real station. It is numbered after the known ones below.
+      const stnNum = bLine?.sequence ? Number(bLine.sequence) : 0;
+      const stnKey = bLine?.sequence ? `stn_${stnNum}` : `unmatched_${a.bulletinLineId ?? "op" + opId}`;
 
       const op = operations.find(o => String(o.id) === opId);
       const smvVal = Number(bLine?.smv || op?.standardSmv || 0.5);
@@ -469,7 +457,10 @@ export function ProductionMonitoringPage() {
       }
     });
 
-    return Object.values(grouped).sort((a, b) => a.stationNum - b.stationNum);
+    const rows = Object.values(grouped);
+    let next = rows.reduce((m, r) => Math.max(m, r.stationNum), 0);
+    rows.forEach(r => { if (r.stationNum === 0) r.stationNum = ++next; });
+    return rows.sort((a, b) => a.stationNum - b.stationNum);
   }, [linePlan, operations, bulletins, selectedOrder]);
 
   const totalLineSMVSecs = useMemo(() => plannedStations.reduce((sum, s) => sum + s.smvSeconds, 0), [plannedStations]);
@@ -513,13 +504,28 @@ export function ProductionMonitoringPage() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [selectedOrderId]);
-  // Finished pieces of the order so far (all dates): what passed every station, i.e. the lowest station total
+  // Finished pieces of the order so far (all dates): end-of-line output through the stations in order; stations with
+  // nothing recorded don't block the flow (same figure as Planned Lines' "actual output till date")
   const orderGoodSoFar = useMemo(() => {
-    if (!orderLogs) return null;
-    const opIds = [...new Set(plannedStations.map(st => String(st.operationId)))];
-    if (opIds.length === 0) return 0;
-    return Math.min(...opIds.map(id => orderLogs.filter(l => String(l.operationId) === id).reduce((n, l) => n + (l.goodQty || 0), 0)));
-  }, [orderLogs, plannedStations]);
+    if (!orderLogs || !selectedOrderId) return null;
+    const ops = [...plannedStations].sort((a, b) => a.stationNum - b.stationNum).map(st => st.operationId);
+    return finishedGarmentsForOrder(orderLogs, ops, selectedOrderId, toLocalDateString());
+  }, [orderLogs, plannedStations, selectedOrderId]);
+
+  // Timesheet tab "Finished garments" for the selected date: each released line plan's own stations and order (not the
+  // order picked on the other tab), summed over the lines in the line filter. The search box doesn't change it.
+  const timesheetFinishedGarments = useMemo(() => {
+    const plans = allLinePlans.filter(p => p.status === "active" && p.orderId != null &&
+      (selectedLineId === "ALL" || String(p.lineId) === String(selectedLineId) || p.lineCode === selectedLineId));
+    const dayLogs = timesheetData.flatMap(r => r.rawLogs || []);
+    return plans.reduce((sum, p) => {
+      const b = bulletinOfPlan(bulletins, p);
+      const ops = b
+        ? [...(b.lines || [])].sort((x, y) => x.sequence - y.sequence).map(l => l.operationId)
+        : [...new Set(p.assignments.map(a => String(a.operationId)))];
+      return sum + finishedGarmentsForOrder(dayLogs, ops, p.orderId, "9999-12-31");
+    }, 0);
+  }, [allLinePlans, selectedLineId, timesheetData, bulletins]);
 
   const planTargetCheck = useMemo(() => {
     if (!linePlan?.targetOutput || !selectedOrder || orderGoodSoFar === null) return null;
@@ -815,9 +821,7 @@ export function ProductionMonitoringPage() {
     // In progressive sewing line operations (Theory of Constraints / Line Balancing),
     // line finished output is governed by the flow-bounded End-Line station good output.
     // The sum across all operators is the Total Operation Passes / Strokes.
-    const finishedGarments = (endLineOutput > 0 || stationLiveExecution.length > 0)
-      ? endLineOutput
-      : (filteredTimesheet.length > 0 ? Math.round(totalOperationCompleted / filteredTimesheet.length) : 0);
+    const finishedGarments = timesheetFinishedGarments;
 
     const goodFinishedGarments = finishedGarments;
 
@@ -840,7 +844,7 @@ export function ProductionMonitoringPage() {
       activeOperatorsCount: filteredTimesheet.filter(t => t.totalCompleted > 0).length,
       totalOperatorsCount: filteredTimesheet.length,
     };
-  }, [filteredTimesheet, endLineOutput, stationLiveExecution]);
+  }, [filteredTimesheet, timesheetFinishedGarments]);
 
   // Hourly Totals Matrix Calculation (Footer Row) calculated from filtered rows
   const hourlyTotals = useMemo(() => {
@@ -893,6 +897,7 @@ export function ProductionMonitoringPage() {
       loadData();
     } catch (err) {
       console.error("Failed to delete piece production log:", err);
+      alert(getErrorMessage(err, "Failed to delete the production run."));
     }
   };
 

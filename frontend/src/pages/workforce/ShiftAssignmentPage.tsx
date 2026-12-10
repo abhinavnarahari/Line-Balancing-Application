@@ -71,6 +71,7 @@ export function ShiftAssignmentPage() {
       loadData();
     } catch (err) {
       console.error("Failed to end assignment", err);
+      alert(getErrorMessage(err, "Failed to end the assignment."));
     }
   };
 

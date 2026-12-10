@@ -36,6 +36,8 @@ export interface CapacityPlanRequest {
   orderQuantity: number;
   availableDays: number;
   targetHourlyOutput?: number;
+  /** Pieces per shift shown on screen: makes the saved takt/pitch match the screen exactly */
+  targetShiftOutput?: number;
   plannedEfficiency?: number;
   allowancePfd?: string;
   totalSmvMinutes?: number;

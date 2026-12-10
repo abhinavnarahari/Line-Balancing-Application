@@ -19,6 +19,7 @@ import { toLocalDateString } from "../../utils/date";
 import { loadFailed } from "../../components/common/GlobalErrorToaster";
 import { SkillLevelIcon } from "../../components/ui/SkillLevelIcon";
 import { SKILL_LEVELS, SKILL_RATINGS, clampRating, type SkillRating } from "../../features/skill-matrix/skillScale";
+import { useCanPlan } from "../../features/auth/AuthContext";
 
 // Read-only skill cell for sewing machine operators: the factory's quarter-filled skill circle + level number
 function SkillBadge({ rating }: { rating?: number }) {
@@ -352,6 +353,7 @@ function NonMachineWorkforceTable({
 }
 
 export function SkillMatrixPage() {
+  const canPlan = useCanPlan();
   const [matrix, setMatrix] = useState<SkillAssessment[]>([]);
   const [operations, setOperations] = useState<Operation[]>([]);
   const [operators, setOperators] = useState<Operator[]>([]);
@@ -481,7 +483,7 @@ export function SkillMatrixPage() {
       alert("Performance log saved!");
     } catch (err) {
       console.error(err);
-      alert("Failed to save performance log.");
+      alert(getErrorMessage(err, "Failed to save performance log."));
     } finally {
       setPerfSaving(false);
     }
@@ -634,7 +636,7 @@ export function SkillMatrixPage() {
         title="Sewing Skill Matrix"
         showImportExport={activeSection !== "NON_MACHINE"}
         onExport={handleExportFullMatrix}
-        onImport={handleImport}
+        onImport={canPlan ? handleImport : undefined}
         importTemplate={importTemplate}
         action={
           <div className="flex items-center gap-2 flex-wrap">

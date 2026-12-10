@@ -1,7 +1,7 @@
 import { Plus, Trash2, Palette, Layers } from "lucide-react";
 import type { Size } from "../sizes/api";
 import type { OrderType } from "./api";
-import { type ColourRow, grandTotal, newColourRow, rowTotal, sizeTotal } from "./orderColours";
+import { type ColourRow, grandTotal, isBadQty, newColourRow, rowTotal, sizeTotal } from "./orderColours";
 import { cn } from "../../utils/cn";
 
 interface ColourSizeMatrixProps {
@@ -20,7 +20,7 @@ interface ColourSizeMatrixProps {
 export function ColourSizeMatrix({ orderType, onOrderTypeChange, rows, onRowsChange, sizes, colourSuggestions = [] }: ColourSizeMatrixProps) {
   const multi = orderType === "MULTI_COLOR";
   const update = (id: string, patch: Partial<ColourRow>) => onRowsChange(rows.map(r => (r.id === id ? { ...r, ...patch } : r)));
-  const setQty = (row: ColourRow, sizeId: string, value: string) => update(row.id, { qty: { ...row.qty, [sizeId]: value.replace(/[^\d]/g, "") } });
+  const setQty = (row: ColourRow, sizeId: string, value: string) => update(row.id, { qty: { ...row.qty, [sizeId]: value.replace(/[\s,]/g, "") } });
   const total = grandTotal(rows);
   const listId = "order-colour-suggestions";
 
@@ -97,19 +97,27 @@ export function ColourSizeMatrix({ orderType, onOrderTypeChange, rows, onRowsCha
                     />
                   </div>
                 </td>
-                {sizes.map(sz => (
-                  <td key={sz.id} className="px-1">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={row.qty[String(sz.id)] ?? ""}
-                      onChange={e => setQty(row, String(sz.id), e.target.value)}
-                      placeholder="0"
-                      aria-label={`${row.color || `Colour ${i + 1}`} size ${sz.code} quantity`}
-                      className="w-full h-9 px-2 text-right font-mono font-semibold bg-[#FAF7F2]/60 border border-[#E6DDCE] rounded-lg text-[#221912] focus:outline-none focus:border-[#9C5B3C] focus:bg-white"
-                    />
-                  </td>
-                ))}
+                {sizes.map(sz => {
+                  const bad = isBadQty(row.qty[String(sz.id)]);
+                  return (
+                    <td key={sz.id} className="px-1">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={row.qty[String(sz.id)] ?? ""}
+                        onChange={e => setQty(row, String(sz.id), e.target.value)}
+                        placeholder="0"
+                        aria-label={`${row.color || `Colour ${i + 1}`} size ${sz.code} quantity`}
+                        aria-invalid={bad || undefined}
+                        title={bad ? "Enter a whole number of pieces (up to 1,000,000)" : undefined}
+                        className={cn(
+                          "w-full h-9 px-2 text-right font-mono font-semibold rounded-lg text-[#221912] focus:outline-none focus:bg-white",
+                          bad ? "bg-rose-50 border border-rose-400 focus:border-rose-500" : "bg-[#FAF7F2]/60 border border-[#E6DDCE] focus:border-[#9C5B3C]"
+                        )}
+                      />
+                    </td>
+                  );
+                })}
                 <td className="px-2 text-right font-mono font-bold text-[#221912]">{rowTotal(row).toLocaleString()}</td>
                 {multi && (
                   <td className="text-center">

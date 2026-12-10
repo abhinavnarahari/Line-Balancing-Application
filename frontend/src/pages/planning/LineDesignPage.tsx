@@ -30,6 +30,7 @@ import { generateLineBalancingScenarios } from "../../features/bulletins/lineBal
 import { saveAppliedBulletinScenario } from "../../features/bulletins/bulletinScenarioStore";
 import { WorkstationFlowPreview } from "../../features/linedesign/WorkstationFlowPreview";
 import { useMasterDataSubscription } from "../../utils/masterDataEvents";
+import { pickBulletinForStyle } from "../../features/bulletins/bulletinChoice";
 
 export function LineDesignPage() {
   const navigate = useNavigate();
@@ -130,11 +131,9 @@ export function LineDesignPage() {
       const found = bulletins.find(b => String(b.id) === String(currentPlan.bulletinId));
       if (found) return found;
     }
-    if (currentOrder && currentOrder.styleId) {
-      const found = bulletins.find(b => (b.styles || []).some(s => String(s.id) === String(currentOrder.styleId)));
-      if (found) return found;
-    }
-    return bulletins.length > 0 ? bulletins[0] : null;
+    // The order's style bulletin (published first, never archived or another style's); none → null
+    if (currentOrder) return pickBulletinForStyle(bulletins, { styleId: currentOrder.styleId, styleNo: currentOrder.styleNo });
+    return null;
   }, [bulletins, currentPlan, currentOrder]);
 
   // Intelligent Balancing Scenarios Simulation
@@ -383,7 +382,7 @@ export function LineDesignPage() {
     <div className="space-y-6 w-full p-4 sm:p-6 lg:p-8 font-sans bg-[#F6F1E8] min-h-screen">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-8 z-50 bg-[#221912] text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-top-4 duration-200">
+        <div className="fixed top-20 right-8 z-[10001] bg-[#221912] text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-top-4 duration-200">
           <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
           <span className="text-xs font-bold">{toastMessage}</span>
         </div>
@@ -493,7 +492,7 @@ export function LineDesignPage() {
                   options={orders.map(o => ({
                     value: String(o.id),
                     label: o.orderNo,
-                    sublabel: o.buyer || "Buyer",
+                    sublabel: o.buyer || "No buyer",
                     badge: `${((o as any).totalQuantity || (o as any).quantity || 1000).toLocaleString()} pcs`
                   }))}
                   size="md"
@@ -545,7 +544,7 @@ export function LineDesignPage() {
                 min="1"
                 max="100"
                 value={totalWorkstations}
-                onChange={(e) => setTotalWorkstations(parseInt(e.target.value, 10) || 1)}
+                onChange={(e) => setTotalWorkstations(Math.max(1, parseInt(e.target.value, 10) || 1))}
                 className="w-full px-3 py-2 bg-[#F6F1E8] border border-[#E6DDCE] rounded-xl font-mono font-bold text-[#221912]"
               />
               <span className="text-[10px] text-[#8C7E6E]">Physical stations (S01..S{String(totalWorkstations).padStart(2, "0")})</span>
@@ -558,7 +557,7 @@ export function LineDesignPage() {
                 min="1"
                 max="100"
                 value={totalOperators}
-                onChange={(e) => setTotalOperators(parseInt(e.target.value, 10) || 1)}
+                onChange={(e) => setTotalOperators(Math.max(1, parseInt(e.target.value, 10) || 1))}
                 className="w-full px-3 py-2 bg-[#F6F1E8] border border-[#E6DDCE] rounded-xl font-mono font-bold text-[#9C5B3C]"
               />
               <span className="text-[10px] text-[#8C7E6E]">Skilled sewing headcount</span>
@@ -571,7 +570,7 @@ export function LineDesignPage() {
                 min="0"
                 max="20"
                 value={totalHelpers}
-                onChange={(e) => setTotalHelpers(parseInt(e.target.value, 10) || 0)}
+                onChange={(e) => setTotalHelpers(Math.max(0, parseInt(e.target.value, 10) || 0))}
                 className="w-full px-3 py-2 bg-[#F6F1E8] border border-[#E6DDCE] rounded-xl font-mono font-bold text-[#221912]"
               />
               <span className="text-[10px] text-[#8C7E6E]">Feeding / bundle movement</span>
@@ -584,7 +583,7 @@ export function LineDesignPage() {
                 min="0"
                 max="10"
                 value={totalQc}
-                onChange={(e) => setTotalQc(parseInt(e.target.value, 10) || 0)}
+                onChange={(e) => setTotalQc(Math.max(0, parseInt(e.target.value, 10) || 0))}
                 className="w-full px-3 py-2 bg-[#F6F1E8] border border-[#E6DDCE] rounded-xl font-mono font-bold text-[#221912]"
               />
               <span className="text-[10px] text-[#8C7E6E]">End-line inspection</span>

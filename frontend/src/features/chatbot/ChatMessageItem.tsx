@@ -27,7 +27,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({ message, onSel
 
   const handleDownload = () => {
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const content = `# SewNexa Assistant Report\nDate: ${new Date().toLocaleString()}\n\n${message.messageText}\n`;
+    const content = `# Made2Balance Assistant Report\nDate: ${new Date().toLocaleString()}\n\n${message.messageText}\n`;
     const blob = new Blob([content], { type: "text/markdown;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");

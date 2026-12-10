@@ -31,7 +31,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
             <h3 className="text-lg font-semibold text-slate-900">How can I help?</h3>
             <p className="text-[13px] text-slate-500 mt-1 leading-relaxed">
               Ask about operators, bulletins, line balancing, orders or how to use the app. Answers come from the data in
-              SewNexa, with the source shown under each answer.
+              Made2Balance, with the source shown under each answer.
             </p>
           </div>
           <SuggestedQuestions context={context} onSelectPrompt={onSelectPrompt} />

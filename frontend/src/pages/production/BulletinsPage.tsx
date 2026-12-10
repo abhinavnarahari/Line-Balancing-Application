@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { useCanPlan } from "../../features/auth/AuthContext";
 import { Link } from "react-router-dom";
 import { 
   Plus, 
@@ -36,7 +37,7 @@ import {
   type ImportResult 
 } from "../../features/bulletins/bulletinExcel";
 
-import { bulletinsApi, isBulletinEditable, type OperationBulletin, type CreateBulletinDTO, type BulletinStatus } from "../../features/bulletins/api";
+import { bulletinsApi, isBulletinEditable, bulletinStatusChoices, type OperationBulletin, type CreateBulletinDTO, type BulletinStatus } from "../../features/bulletins/api";
 import { getErrorMessage } from "../../lib/api";
 import { BulletinForm } from "../../features/bulletins/BulletinForm";
 import { BulletinDetailModal } from "../../features/bulletins/BulletinDetailModal";
@@ -47,6 +48,7 @@ import { notifyMasterDataUpdated, useMasterDataSubscription } from "../../utils/
 import { toLocalDateString } from "../../utils/date";
 
 export function BulletinsPage() {
+  const canPlan = useCanPlan();
   const [bulletins, setBulletins] = useState<OperationBulletin[]>([]);
   const [styles, setStyles] = useState<Style[]>([]);
   const [operations, setOperations] = useState<Operation[]>([]);
@@ -229,7 +231,7 @@ export function BulletinsPage() {
       loadData();
     } catch (err) {
       console.error("Clone failed:", err);
-      showToast("Failed to clone bulletin");
+      showToast(`❌ ${getErrorMessage(err, "Failed to clone bulletin")}`);
     }
   };
 
@@ -245,7 +247,7 @@ export function BulletinsPage() {
       loadData();
     } catch (err) {
       console.error("Delete failed:", err);
-      showToast("Failed to delete bulletin");
+      showToast(`❌ ${getErrorMessage(err, "Failed to delete bulletin")}`);
     }
   };
 
@@ -307,7 +309,7 @@ export function BulletinsPage() {
     <div className="space-y-6 w-full p-4 sm:p-6 lg:p-8 font-sans bg-[#F6F1E8] min-h-screen">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-8 z-50 bg-[#221912] text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-top-4 duration-200">
+        <div className="fixed top-20 right-8 z-[10001] bg-[#221912] text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-top-4 duration-200">
           <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
           <span className="text-xs font-bold">{toastMessage}</span>
         </div>
@@ -319,7 +321,7 @@ export function BulletinsPage() {
         title="Operation Bulletins"
         showImportExport={true}
         onExport={handleExportAllDetailed}
-        onImport={handleImportExcel}
+        onImport={canPlan ? handleImportExcel : undefined}
         importTemplate={BULLETINS_TEMPLATE}
         onDownloadTemplate={handleDownloadTemplate}
         action={
@@ -334,7 +336,7 @@ export function BulletinsPage() {
               <span>Summary</span>
             </button>
 
-            <Button 
+            {canPlan && <Button 
               onClick={() => {
                 setEditingBulletin(null);
                 setIsFormOpen(true);
@@ -344,7 +346,7 @@ export function BulletinsPage() {
             >
               <Plus className="h-4 w-4 mr-1.5" />
               Create Operation Bulletin
-            </Button>
+            </Button>}
           </div>
         }
       />
@@ -532,7 +534,7 @@ export function BulletinsPage() {
             title="No Operation Bulletins Found" 
             description={search ? "No bulletins match your active search filters." : "Create your first operation bulletin to start engineering sequential routing."} 
             action={
-              !search && (
+              !search && canPlan && (
                 <Button onClick={() => { setEditingBulletin(null); setIsFormOpen(true); }} size="sm" className="bg-[#9C5B3C] hover:bg-[#B06C49] text-white">
                   <Plus className="h-3.5 w-3.5 mr-1" /> Create Bulletin
                 </Button>
@@ -574,7 +576,7 @@ export function BulletinsPage() {
                             {bulletin.bulletinCode}
                           </span>
                           <span className="text-[10px] font-mono font-bold text-[#8C7E6E] px-1.5 py-0.2 bg-slate-100 rounded">
-                            v{bulletin.version}
+                            v{bulletin.version}{bulletin.revisionNumber ? ` · Rev ${String(bulletin.revisionNumber).padStart(2, "0")}` : ""}
                           </span>
                         </div>
                       </td>
@@ -639,18 +641,21 @@ export function BulletinsPage() {
                         <select
                           value={bulletin.status}
                           onChange={(e) => handleStatusChange(bulletin.id!, e.target.value)}
+                          disabled={!canPlan}
                           className={`text-xs font-bold px-2.5 py-1 rounded-full border cursor-pointer transition-colors shadow-2xs focus:outline-none ${
-                            bulletin.status === 'PUBLISHED'
+                            bulletin.status === 'PUBLISHED' || bulletin.status === 'RELEASED'
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                              : bulletin.status === 'ARCHIVED'
+                              : bulletin.status === 'APPROVED'
+                              ? 'bg-sky-50 text-sky-800 border-sky-300 hover:bg-sky-100'
+                              : bulletin.status === 'ARCHIVED' || bulletin.status === 'OBSOLETE'
                               ? 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
                               : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
                           }`}
-                          title="Click to toggle or change bulletin status"
+                          title="Change status (only the allowed next steps are listed)"
                         >
-                          <option value="DRAFT">● DRAFT</option>
-                          <option value="PUBLISHED">● PUBLISHED</option>
-                          <option value="ARCHIVED">● ARCHIVED</option>
+                          {bulletinStatusChoices(bulletin.status).map(s => (
+                            <option key={s} value={s}>● {s.replace("_", " ")}</option>
+                          ))}
                         </select>
                       </td>
 
@@ -666,6 +671,7 @@ export function BulletinsPage() {
                             <Eye className="w-4 h-4" />
                           </button>
 
+                          {canPlan && <>
                           <button
                             type="button"
                             onClick={() => handleEditOrRevise(bulletin)}
@@ -688,6 +694,7 @@ export function BulletinsPage() {
                           >
                             <Copy className="w-4 h-4" />
                           </button>
+                          </>}
 
                           <Link
                             to={`/line-balance?bulletinId=${bulletin.id}`}
@@ -697,14 +704,14 @@ export function BulletinsPage() {
                             <Sliders className="w-4 h-4" />
                           </Link>
 
-                          <button
+                          {canPlan && <button
                             type="button"
                             onClick={() => setDeletingBulletin(bulletin)}
                             className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                             title="Delete Bulletin"
                           >
                             <Trash2 className="w-4 h-4" />
-                          </button>
+                          </button>}
                         </div>
                       </td>
                     </motion.tr>
@@ -744,6 +751,7 @@ export function BulletinsPage() {
 
       {/* Detail Viewer Modal */}
       <BulletinDetailModal
+        readOnly={!canPlan}
         bulletin={viewingBulletin}
         isOpen={!!viewingBulletin}
         onClose={() => setViewingBulletin(null)}

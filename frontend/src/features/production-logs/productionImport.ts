@@ -1,6 +1,7 @@
 import type { ImportTemplate } from "../../utils/excel";
 import { excelDateToIso, excelTimeToHms, RowErrors } from "../../utils/importParsing";
 import type { PieceProductionLogRequest } from "./api";
+import { toLocalDateString } from "../../utils/date";
 
 /*
  * Production import for Production Monitoring: one row per piece run (an operator doing one operation
@@ -29,7 +30,7 @@ export const PRODUCTION_TEMPLATE: ImportTemplate = {
 interface OperatorRef { id: string | number; employeeId: string; name: string; role?: string | null; active?: boolean }
 interface OperationRef { id: string | number; operationCode: string; name: string; standardSmv?: number | string | null }
 interface OrderRef { id?: string | number; orderNo: string }
-interface ExistingRun { operatorId: number | string; logDate: string; startTime: string; operationId?: number | string | null }
+interface ExistingRun { operatorId: number | string; logDate: string; startTime: string; endTime?: string | null; operationId?: number | string | null }
 
 const NON_MACHINE = new Set(["QUALITY_CHECKER", "LINE_SUPERVISOR", "HELPER"]);
 const tidy = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim().toLowerCase();
@@ -57,6 +58,7 @@ export function parseProductionRows(
   orders: OrderRef[],
   existing: ExistingRun[],
   defaultDate: string,
+  today: string = toLocalDateString(),
 ): { runs: PieceProductionLogRequest[]; errors: RowErrors; dates: string[] } {
   const errors = new RowErrors();
   const byEmployee = new Map(operators.map(o => [String(o.employeeId).trim().toLowerCase(), o]));
@@ -64,6 +66,22 @@ export function parseProductionRows(
   const opByName = new Map(operations.map(o => [tidy(o.name), o]));
   const orderByNo = new Map(orders.map(o => [o.orderNo.trim().toLowerCase(), o]));
   const taken = new Set(existing.map(e => `${e.operatorId}|${e.logDate}|${String(e.startTime).slice(0, 5)}`));
+  // Time ranges already taken per operator and day (minutes from midnight; a run past midnight ends after 1440)
+  const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const span = (start: string, end: string) => {
+    const s = toMin(start);
+    let e = toMin(end);
+    if (e <= s) e += 24 * 60;
+    return { s, e, label: `${start.slice(0, 5)}-${end.slice(0, 5)}` };
+  };
+  const busy = new Map<string, { s: number; e: number; label: string }[]>();
+  const occupy = (key: string, start: string, end: string) => {
+    if (!busy.has(key)) busy.set(key, []);
+    busy.get(key)!.push(span(start, end));
+  };
+  for (const e of existing) {
+    if (e.startTime && e.endTime) occupy(`${e.operatorId}|${e.logDate}`, String(e.startTime), String(e.endTime));
+  }
   const runs: PieceProductionLogRequest[] = [];
   const dates = new Set<string>();
 
@@ -90,13 +108,13 @@ export function parseProductionRows(
     const dateCell = raw(row, "Date");
     const logDate = text(row, "Date") ? excelDateToIso(dateCell) : defaultDate;
     if (!logDate) errors.add(i, `Date is not a valid date (got "${text(row, "Date")}")`);
+    else if (logDate > today) errors.add(i, `Date ${logDate} is in the future`);
 
     const start = excelTimeToHms(raw(row, "Start Time"));
     const end = excelTimeToHms(raw(row, "End Time"));
     if (!start) errors.add(i, `Start Time must be HH:mm (got "${text(row, "Start Time")}")`);
     if (!end) errors.add(i, `End Time must be HH:mm (got "${text(row, "End Time")}")`);
     if (start && end) {
-      const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
       let mins = toMin(end) - toMin(start);
       if (mins < 0) mins += 24 * 60;
       if (mins === 0) errors.add(i, "End Time must be after Start Time");
@@ -119,9 +137,15 @@ export function parseProductionRows(
     // Same operator, date and start time as a recorded run (or an earlier valid row) = the same run imported twice
     const slot = operator && logDate && start ? `${operator.id}|${logDate}|${start.slice(0, 5)}` : "";
     if (slot && taken.has(slot)) errors.add(i, `${operator!.name} (${emp}) already has a run starting ${start!.slice(0, 5)} on ${logDate}`);
+    else if (operator && logDate && start && end && toMin(end) !== toMin(start)) {
+      const mine = span(start, end);
+      const clash = (busy.get(`${operator.id}|${logDate}`) ?? []).find(o => mine.s < o.e && o.s < mine.e);
+      if (clash) errors.add(i, `${operator.name} (${emp}) already has a run ${clash.label} on ${logDate} that overlaps ${mine.label}`);
+    }
 
     if (errors.messages.length > before || !operator || !operation || !logDate || !start || !end || good === null) return;
     taken.add(slot);
+    occupy(`${operator.id}|${logDate}`, start, end);
     dates.add(logDate);
     runs.push({
       operatorId: operator.id,

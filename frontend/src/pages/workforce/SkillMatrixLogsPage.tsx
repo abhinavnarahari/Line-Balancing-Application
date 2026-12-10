@@ -85,7 +85,6 @@ export function SkillMatrixLogsPage() {
                   <option value="2">Changed to 2</option>
                   <option value="3">Changed to 3</option>
                   <option value="4">Changed to 4</option>
-                  <option value="5">Changed to 5</option>
                 </select>
               </div>
             </div>

@@ -13,12 +13,17 @@ import type { SewingLine } from "../lines/api";
 import { clampRating, DEFAULT_REQUIRED_RATING } from "../skill-matrix/skillScale";
 import type { Order } from "../orders/api";
 import type { OperationBulletin } from "../bulletins/api";
+import { bulletinForPlanOrStyle, pickBulletinForStyle } from "../bulletins/bulletinChoice";
+import { lineStyleNo } from "../lines/lineStyle";
 import type { LinePlan } from "../line-balance/api";
 import type { Operator } from "../operators/api";
 import type { Shift } from "../shifts/types";
 import type { OperatorTimesheet24h, PieceProductionLog } from "../production-logs/api";
 import type { AttendanceRecord } from "../attendance/api";
 import { generateLineBalancingScenarios } from "../bulletins/lineBalancingScenarios";
+import { needsManning } from "./lineManning";
+import { finishedGarmentsForOrder } from "../line-balance/orderProgress";
+import { toLocalDateString } from "../../utils/date";
 
 export interface LineStationCoverage {
   sequence: number;
@@ -64,7 +69,8 @@ export interface LineOperationsSummary {
   dailyTotalOutput: number;
   outputVariance: number; // actual - planned (negative = deficit)
   targetAttainmentPercent: number; // (actual / planned) * 100
-  defectRatePercent: number; // (reject / total) * 100
+  defectRatePercent: number; // rejects ÷ (good + rejects) across all operations, %
+  goodPasses: number;
   targetHourlyOutput: number;
   actualHourlyRunRate: number;
 
@@ -72,7 +78,11 @@ export interface LineOperationsSummary {
   lineDesignEfficiency: number; // Engineered balanced target efficiency (%)
   actualOperatingEfficiency: number; // Floor earned / work minutes operating efficiency (%)
   efficiencyVariance: number; // actual - design (%)
-  balanceDelay: number; // (100 - designEfficiency)%
+  balanceDelay: number; // 100% − line balance efficiency of the manned stations (0 when nothing is manned)
+  /** True when today's logs give a real operating efficiency; otherwise show "—" */
+  efficiencyMeasured: boolean;
+  /** Finished garments of the line's order so far (cumulative, end-of-line) */
+  orderCompletedTillNow: number;
   pitchTime: number; // minutes
   pitchTimeSec: number; // seconds
   taktTimeSec: string;
@@ -103,6 +113,8 @@ export interface LineLevelAggregates {
   overallOrderCompletionPercent: number;
   avgDesignEfficiency: number;
   avgActualEfficiency: number;
+  /** False when no line has production logged today (show "—" instead of a gap) */
+  actualEfficiencyMeasured: boolean;
   overallEfficiencyGap: number;
   totalOperatorsRequired: number;
   totalOperatorsDeployed: number;
@@ -123,7 +135,9 @@ export function computeLineLevelOperationsData(
   shifts: Shift[] = [],
   timesheetData: OperatorTimesheet24h[] = [],
   pieceLogs: PieceProductionLog[] = [],
-  _attendance: AttendanceRecord[] = []
+  _attendance: AttendanceRecord[] = [],
+  /** All production logs of the released plans' orders (for cumulative finished garments) */
+  orderLogs: PieceProductionLog[] = []
 ): { lines: LineOperationsSummary[]; aggregates: LineLevelAggregates } {
   const activeLines = lines.filter((l) => l.active !== false);
   const activeOperators = operators.filter((o) => o.active !== false);
@@ -166,7 +180,12 @@ export function computeLineLevelOperationsData(
   }
   const netWorkingMinutes = Math.max(60, grossShiftMins - breakMins);
   const shiftHours = Math.round((netWorkingMinutes / 60) * 10) / 10;
-  const elapsedHours = Math.max(1, Math.min(shiftHours, now.getHours() >= 8 ? now.getHours() - 8 : 1));
+  // Hours since the shift's real start (not a fixed 08:00), between 1 and the shift length
+  const [shiftStartH = 8, shiftStartM = 0] = (activeShift?.startTime || "08:00").split(":").map(Number);
+  let minsSinceStart = now.getHours() * 60 + now.getMinutes() - (shiftStartH * 60 + shiftStartM);
+  if (minsSinceStart < 0) minsSinceStart += 24 * 60;
+  const elapsedHours = Math.max(1, Math.min(shiftHours, minsSinceStart / 60));
+  const todayStr = toLocalDateString();
 
   const activeShiftTimingStr = activeShift
     ? `${activeShift.shiftName} (${activeShift.startTime.slice(0, 5)}–${activeShift.endTime.slice(0, 5)})`
@@ -199,15 +218,6 @@ export function computeLineLevelOperationsData(
     if (o.id != null) orderById.set(String(o.id), o);
   });
 
-  const obByStyleId = new Map<string, OperationBulletin>();
-  const obByStyleNo = new Map<string, OperationBulletin>();
-  bulletins.forEach((b) => {
-    (b.styles || []).forEach((s) => {
-      if (s.id != null) obByStyleId.set(String(s.id), b);
-      if (s.styleNo) obByStyleNo.set(s.styleNo.toLowerCase().trim(), b);
-    });
-  });
-
   const opById = new Map<string, Operator>();
   activeOperators.forEach((o) => {
     opById.set(String(o.id), o);
@@ -218,11 +228,11 @@ export function computeLineLevelOperationsData(
     const plan = planByLineId.get(String(line.id)) || planByLineId.get(line.lineCode) || null;
     const order = plan?.orderId ? orderById.get(String(plan.orderId)) || null : null;
 
-    // Match OB
-    let bulletin: OperationBulletin | null = null;
-    if (order?.styleId != null) bulletin = obByStyleId.get(String(order.styleId)) || null;
-    if (!bulletin && order?.styleNo) bulletin = obByStyleNo.get(order.styleNo.toLowerCase().trim()) || null;
-    if (!bulletin && bulletins.length > 0) bulletin = bulletins[0];
+    // Bulletin: the one the line's plan was built on; a line without a plan uses its own style's published
+    // bulletin (never another style's, never bulletins[0])
+    const bulletin: OperationBulletin | null = plan
+      ? bulletinForPlanOrStyle(bulletins, plan, { styleId: order?.styleId, styleNo: order?.styleNo })
+      : pickBulletinForStyle(bulletins, { styleNo: lineStyleNo(line) });
 
     const hasPlan = plan !== null;
 
@@ -289,16 +299,17 @@ export function computeLineLevelOperationsData(
     const sourceOps = bulletin && bulletin.lines && bulletin.lines.length > 0 ? bulletin.lines : [];
 
     let vacantCount = 0;
-    const assignmentBySeq = new Map<string, string>();
+    // Operators per station, keyed by the station's bulletin line only (station ids, operation ids and list positions
+    // used to share one map and collide). Plans built from master operations (no bulletin line) match by operation.
+    const operatorsByBulletinLine = new Map<string, string[]>();
+    const operatorsByOperation = new Map<string, string[]>();
+    const addTo = (m: Map<string, string[]>, key: string, id: string) => m.set(key, [...(m.get(key) || []), id]);
     if (plan && plan.assignments) {
-      plan.assignments.forEach((asg, idx) => {
-        if (asg.operatorId != null) {
-          const opIdStr = String(asg.operatorId);
-          if (asg.stationId != null) assignmentBySeq.set(String(asg.stationId), opIdStr);
-          if (asg.bulletinLineId != null) assignmentBySeq.set(String(asg.bulletinLineId), opIdStr);
-          if (asg.operationId != null) assignmentBySeq.set(String(asg.operationId), opIdStr);
-          assignmentBySeq.set(String(idx + 1), opIdStr);
-        }
+      plan.assignments.forEach((asg) => {
+        if (asg.operatorId == null) return;
+        const opIdStr = String(asg.operatorId);
+        if (asg.bulletinLineId != null) addTo(operatorsByBulletinLine, String(asg.bulletinLineId), opIdStr);
+        else if (asg.operationId != null) addTo(operatorsByOperation, String(asg.operationId), opIdStr);
       });
     }
 
@@ -306,6 +317,7 @@ export function computeLineLevelOperationsData(
     let totalLineWorkMinutes = 0;
     let totalLineEarnedMinutes = 0;
     let actualReject = 0;
+    let goodPasses = 0; // good pieces of every operation (pieces checked = good passes + rejects)
 
     sourceOps.forEach((op, opIdx) => {
       const smvVal = Number(op.smv) || 0.45;
@@ -313,18 +325,16 @@ export function computeLineLevelOperationsData(
       const isMultiManned = isBottleneckStation && requiredOperators > sourceOps.length;
       const reqCount = isMultiManned ? 2 : 1;
 
-      const assignedOpId =
-        (op.id != null ? assignmentBySeq.get(String(op.id)) : null) ||
-        (op.operationId != null ? assignmentBySeq.get(String(op.operationId)) : null) ||
-        (op.sequence != null ? assignmentBySeq.get(String(op.sequence)) : null) ||
-        assignmentBySeq.get(String(opIdx + 1)) ||
-        null;
-
-      const assignedOp = assignedOpId ? opById.get(assignedOpId) || null : null;
+      const assignedIds =
+        (op.id != null ? operatorsByBulletinLine.get(String(op.id)) : undefined) ??
+        (op.operationId != null ? operatorsByOperation.get(String(op.operationId)) : undefined) ??
+        [];
+      const assignedOps = assignedIds.map((id) => opById.get(id)).filter((o): o is Operator => !!o);
+      const assignedOp = assignedOps[0] || null;
       const isVacant = !assignedOp;
       if (isVacant) vacantCount++;
 
-      const depCount = isVacant ? 0 : reqCount;
+      const depCount = assignedOps.length;
 
       let stStatus: LineStationCoverage["status"] = "Manned";
       if (isVacant) stStatus = "Vacant";
@@ -333,12 +343,12 @@ export function computeLineLevelOperationsData(
 
       // Look up pieces logged by this operator today
       let piecesLogged = 0;
-      if (assignedOp) {
-        const opTimesheet = timesheetData.find((t) => String(t.operatorId) === String(assignedOp.id) || t.employeeId === assignedOp.employeeId);
-        piecesLogged = opTimesheet?.totalGood || 0;
-        if (piecesLogged > 0) {
-          stationGoodOutputs.push(piecesLogged);
-        }
+      assignedOps.forEach((ao) => {
+        const opTimesheet = timesheetData.find((t) => String(t.operatorId) === String(ao.id) || t.employeeId === ao.employeeId);
+        piecesLogged += opTimesheet?.totalGood || 0;
+      });
+      if (piecesLogged > 0) {
+        stationGoodOutputs.push(piecesLogged);
       }
 
       stations.push({
@@ -368,6 +378,7 @@ export function computeLineLevelOperationsData(
         (row.department && row.department.toLowerCase().includes(line.lineCode.toLowerCase()));
 
       if (isForThisLine) {
+        goodPasses += row.totalGood || 0;
         actualReject += row.totalReject || 0;
         totalLineWorkMinutes += row.totalWorkMinutes || 0;
         totalLineEarnedMinutes += row.totalEarnedMinutes || 0;
@@ -399,7 +410,8 @@ export function computeLineLevelOperationsData(
     const outputVariance = actualGood - dailyPlannedOutput;
     const targetAttainmentPercent = dailyPlannedOutput > 0 ? Math.min(100, Math.round((actualGood / dailyPlannedOutput) * 100)) : 0;
     const actualHourlyRunRate = Math.round(actualGood / elapsedHours);
-    const defectRatePercent = dailyTotalOutput > 0 ? Math.round((actualReject / dailyTotalOutput) * 1000) / 10 : 0;
+    // Reject rate = rejects ÷ pieces checked (good + rejects) across all operations — same as Monitoring's DHU
+    const defectRatePercent = goodPasses + actualReject > 0 ? Math.round((actualReject / (goodPasses + actualReject)) * 10000) / 100 : 0;
 
     // ── 4. Operating Efficiency: Real Earned / Clock Time Calculation ──
     let actualOperatingEff = 0;
@@ -409,25 +421,39 @@ export function computeLineLevelOperationsData(
       const totalEarnedSecs = actualGood * totalSmvSec;
       const totalAvailableSecs = deployedOperators * elapsedHours * 3600;
       actualOperatingEff = Math.min(100, Math.round((totalEarnedSecs / totalAvailableSecs) * 1000) / 10);
-    } else if (hasPlan && deployedOperators > 0) {
-      const manningPenalty = deployedOperators < requiredOperators ? (requiredOperators - deployedOperators) * 3 : 0;
-      actualOperatingEff = Math.max(0, Math.round((designEff - manningPenalty) * 10) / 10);
     }
+    // No production logged → no efficiency (it used to show the design efficiency minus a "manning penalty")
+    const efficiencyMeasured = actualOperatingEff > 0;
 
-    const efficiencyVariance = Math.round((actualOperatingEff - designEff) * 10) / 10;
-    const balanceDelay = Math.max(0, Math.round((100 - designEff) * 10) / 10);
+    const efficiencyVariance = efficiencyMeasured ? Math.round((actualOperatingEff - designEff) * 10) / 10 : 0;
+
+    // Balance delay from the real stations (same idea as Planned Lines): 100% − Σ work ÷ (operators × slowest cycle)
+    const mannedStations = stations.filter((st) => st.deployedOperators > 0);
+    const slowestCycle = mannedStations.reduce((m, st) => Math.max(m, st.effectiveCycleTime), 0);
+    const workContent = mannedStations.reduce((sum, st) => sum + st.smv, 0);
+    const manned = mannedStations.reduce((sum, st) => sum + st.deployedOperators, 0);
+    const balanceEfficiency = slowestCycle > 0 && manned > 0 ? (workContent / (manned * slowestCycle)) * 100 : 0;
+    const balanceDelay = balanceEfficiency > 0 ? Math.max(0, Math.round((100 - Math.min(100, balanceEfficiency)) * 10) / 10) : 0;
+
+    // Finished garments of this line's order so far (end-of-line output, same figure as Planned Lines)
+    const stationOps = [...sourceOps].sort((a, b) => (a.sequence || 0) - (b.sequence || 0)).map((op) => op.operationId);
+    const orderCompletedTillNow = hasPlan && order?.id != null
+      ? finishedGarmentsForOrder(orderLogs, stationOps, order.id, todayStr)
+      : 0;
 
     // ── 5. Manning & Vacancies ──
     const manpowerVariance = deployedOperators - requiredOperators;
     const manningFulfillmentPercent = requiredOperators > 0 ? Math.min(100, Math.round((deployedOperators / requiredOperators) * 100)) : 0;
 
     // ── 7. Line Overall Status ──
+    // Shared definition (lineManning.ts): needs manning = released plan with stations that have no operator.
+    // "Ramping up" = fully manned but measured efficiency more than 8 points below design.
     let lineStatus: LineOperationsSummary["status"] = "Running";
     if (!hasPlan) {
       lineStatus = "No Plan";
-    } else if (deployedOperators === 0 || manningFulfillmentPercent < 40) {
+    } else if (needsManning({ hasPlan, vacantStations: vacantCount })) {
       lineStatus = "Needs Attention";
-    } else if (manningFulfillmentPercent < 80 || efficiencyVariance < -8) {
+    } else if (efficiencyMeasured && efficiencyVariance < -8) {
       lineStatus = "Ramping Up";
     }
 
@@ -456,6 +482,7 @@ export function computeLineLevelOperationsData(
       outputVariance,
       targetAttainmentPercent,
       defectRatePercent,
+      goodPasses,
       targetHourlyOutput,
       actualHourlyRunRate,
 
@@ -465,7 +492,10 @@ export function computeLineLevelOperationsData(
       balanceDelay,
       pitchTime: pitchTimeMin,
       pitchTimeSec: Math.round(pitchTimeMin * 60),
-      taktTimeSec: pitchTimeMin > 0 ? (pitchTimeMin * 60).toFixed(1) : "—",
+      // Takt = available time ÷ daily target (it used to show the pitch time)
+      taktTimeSec: dailyPlannedOutput > 0 ? ((netWorkingMinutes * 60) / dailyPlannedOutput).toFixed(1) : "—",
+      efficiencyMeasured,
+      orderCompletedTillNow,
 
       operatorsRequired: requiredOperators,
       operatorsDeployed: deployedOperators,
@@ -485,27 +515,32 @@ export function computeLineLevelOperationsData(
   const totalPlannedOutput = calculatedLines.reduce((s, l) => s + l.dailyPlannedOutput, 0);
   const totalActualGoodOutput = calculatedLines.reduce((s, l) => s + l.dailyActualGoodOutput, 0);
   const totalActualRejectOutput = calculatedLines.reduce((s, l) => s + l.dailyActualRejectOutput, 0);
-  const totalProducedAcrossPlant = totalActualGoodOutput + totalActualRejectOutput;
 
   const overallAttainmentPercent = totalPlannedOutput > 0 ? Math.min(100, Math.round((totalActualGoodOutput / totalPlannedOutput) * 100)) : 0;
-  const overallDefectRate = totalProducedAcrossPlant > 0 ? Math.round((totalActualRejectOutput / totalProducedAcrossPlant) * 1000) / 10 : 0;
+  const totalGoodPasses = calculatedLines.reduce((s, l) => s + (l.goodPasses || 0), 0);
+  const overallDefectRate = totalGoodPasses + totalActualRejectOutput > 0
+    ? Math.round((totalActualRejectOutput / (totalGoodPasses + totalActualRejectOutput)) * 10000) / 100 : 0;
 
   const avgDesignEfficiency =
     calculatedLines.length > 0
       ? Math.round((calculatedLines.reduce((s, l) => s + l.lineDesignEfficiency, 0) / calculatedLines.length) * 10) / 10
       : 82.5;
 
+  // Plant operating efficiency: only lines with production logged today (no invented values)
+  const measuredLines = calculatedLines.filter((l) => l.efficiencyMeasured);
   const avgActualEfficiency =
-    calculatedLines.length > 0
-      ? Math.round((calculatedLines.reduce((s, l) => s + l.actualOperatingEfficiency, 0) / calculatedLines.length) * 10) / 10
-      : 76.0;
+    measuredLines.length > 0
+      ? Math.round((measuredLines.reduce((s, l) => s + l.actualOperatingEfficiency, 0) / measuredLines.length) * 10) / 10
+      : 0;
 
-  const overallEfficiencyGap = Math.round((avgActualEfficiency - avgDesignEfficiency) * 10) / 10;
+  const actualEfficiencyMeasured = measuredLines.length > 0;
+  const overallEfficiencyGap = actualEfficiencyMeasured ? Math.round((avgActualEfficiency - avgDesignEfficiency) * 10) / 10 : 0;
 
   const totalOperatorsRequired = calculatedLines.reduce((s, l) => s + l.operatorsRequired, 0);
   const totalOperatorsDeployed = calculatedLines.reduce((s, l) => s + l.operatorsDeployed, 0);
   const overallManningPercent = totalOperatorsRequired > 0 ? Math.min(100, Math.round((totalOperatorsDeployed / totalOperatorsRequired) * 100)) : 0;
-  const totalVacantStations = calculatedLines.reduce((s, l) => s + l.vacantStationCount, 0);
+  // Unmanned stations of released plans only (an unplanned line is "No plan", not "unmanned")
+  const totalVacantStations = calculatedLines.filter((l) => l.status !== "No Plan").reduce((s, l) => s + l.vacantStationCount, 0);
 
   const runningLinesCount = calculatedLines.filter((l) => l.status === "Running").length;
 
@@ -515,7 +550,8 @@ export function computeLineLevelOperationsData(
     orders.filter((o) => o.status !== "COMPLETED").reduce((s, o) => s + (Number(o.totalQuantity) || 0), 0) ||
     orders.reduce((s, o) => s + (Number(o.totalQuantity) || 0), 0);
 
-  const totalCompletedTillNow = totalActualGoodOutput;
+  // Cumulative finished garments of the released plans' orders (it used to be today's output only)
+  const totalCompletedTillNow = calculatedLines.reduce((s, l) => s + (l.orderCompletedTillNow || 0), 0);
   const overallOrderCompletionPercent =
     totalOrderQuantity > 0
       ? Math.round((totalCompletedTillNow / totalOrderQuantity) * 1000) / 10
@@ -533,6 +569,7 @@ export function computeLineLevelOperationsData(
       overallOrderCompletionPercent,
       avgDesignEfficiency,
       avgActualEfficiency,
+      actualEfficiencyMeasured,
       overallEfficiencyGap,
       totalOperatorsRequired,
       totalOperatorsDeployed,

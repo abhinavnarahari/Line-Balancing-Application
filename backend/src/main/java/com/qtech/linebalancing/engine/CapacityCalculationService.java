@@ -21,7 +21,11 @@ public class CapacityCalculationService {
         private Integer orderQuantity;
         private Integer availableDays;
         private Integer shiftHours;
+        /** Exact shift length in minutes (start→end); used instead of shiftHours when given */
+        private Integer shiftMinutes;
         private Integer breakMinutes;
+        /** Pieces per shift the planner set (e.g. ceil(order qty / days)); when given, takt = net time ÷ this */
+        private Integer targetShiftOutput;
         private Integer targetHourlyOutput; // Optional if computing from delivery horizon
         private Double plannedEfficiency;  // Default 80.0
         private Double totalSmvMinutes;     // Total standard minute value of garment
@@ -52,7 +56,8 @@ public class CapacityCalculationService {
     public CapacityCalculationResult calculate(CapacityCalculationRequest req) {
         int shiftHrs = req.getShiftHours() != null && req.getShiftHours() > 0 ? req.getShiftHours() : 8;
         int breakMins = req.getBreakMinutes() != null && req.getBreakMinutes() >= 0 ? req.getBreakMinutes() : 30;
-        int netWorkingMins = Math.max(60, (shiftHrs * 60) - breakMins);
+        int grossMins = req.getShiftMinutes() != null && req.getShiftMinutes() > 0 ? req.getShiftMinutes() : shiftHrs * 60;
+        int netWorkingMins = Math.max(60, grossMins - breakMins);
         double netWorkingHours = netWorkingMins / 60.0;
 
         double eff = req.getPlannedEfficiency() != null && req.getPlannedEfficiency() > 0
@@ -74,18 +79,26 @@ public class CapacityCalculationService {
         }
 
         int targetShift = (int) Math.round(targetHourly * netWorkingHours);
+        // Exact hourly target behind the per-shift target the planner set (e.g. 17 pcs / 7.5 h = 2.27 pcs/h)
+        double exactHourly = targetHourly;
+        if (req.getTargetShiftOutput() != null && req.getTargetShiftOutput() > 0) {
+            targetShift = req.getTargetShiftOutput();
+            exactHourly = targetShift / netWorkingHours;
+            targetHourly = (int) Math.max(1, Math.round(exactHourly));
+        }
         int targetDay = targetShift; // 1 shift default
 
         // Standard IE Formulations
-        // 1. Customer Takt = 3600 / Target Output
-        double customerTaktSecs = targetHourly > 0 ? round(3600.0 / targetHourly, 2) : 0.0;
+        // 1. Customer Takt = net available time / target output (= 3600 / exact hourly target)
+        double customerTaktSecs = exactHourly > 0 ? round(3600.0 / exactHourly, 2) : 0.0;
 
         // 2. Required Design Capacity = Target Output / (Planned Efficiency / 100)
         double effFraction = eff / 100.0;
-        double requiredDesignCapacity = effFraction > 0 ? round(targetHourly / effFraction, 2) : targetHourly;
+        double requiredDesignCapacity = effFraction > 0 ? round(exactHourly / effFraction, 2) : exactHourly;
 
         // 3. Designed Pitch Time = 3600 / Required Design Capacity = Customer Takt * (Planned Efficiency / 100)
-        double designedPitchSecs = requiredDesignCapacity > 0 ? round(3600.0 / requiredDesignCapacity, 2) : customerTaktSecs;
+        // (computed from the unrounded takt so it matches the planning screen exactly)
+        double designedPitchSecs = exactHourly > 0 ? round((3600.0 / exactHourly) * effFraction, 2) : customerTaktSecs;
 
         // 4. Manpower requirements based directly on Standard Garment SMV
         // Theoretical Min = (Total SMV in secs) / Customer Takt

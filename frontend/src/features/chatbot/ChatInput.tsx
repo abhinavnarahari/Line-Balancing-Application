@@ -83,8 +83,8 @@ const SLASH_COMMANDS: SlashCommand[] = [
   {
     command: "/help",
     label: "What can I ask?",
-    description: "What SewNexa AI can answer",
-    query: "What are the features of SewNexa?",
+    description: "What Made2Balance AI can answer",
+    query: "What are the features of Made2Balance?",
     icon: <HelpCircle className="h-3.5 w-3.5 text-slate-600" />,
   },
 ];
@@ -217,8 +217,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, isLoading, 
           value={input}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
-          aria-label="Message SewNexa AI"
-          placeholder="Ask SewNexa AI…  ( / for shortcuts)"
+          aria-label="Message Made2Balance AI"
+          placeholder="Ask Made2Balance AI…  ( / for shortcuts)"
           disabled={isLoading}
           className="flex-1 resize-none bg-transparent text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden py-1.5 custom-scrollbar max-h-28 disabled:opacity-60"
         />

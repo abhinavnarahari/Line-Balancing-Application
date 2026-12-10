@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { LoadErrorPanel } from "../../components/common/LoadErrorPanel";
 import { Plus, Search, Edit2, X } from "lucide-react";
 import { ToggleSwitch } from "../../components/ui/ToggleSwitch";
 import { motion } from "framer-motion";
@@ -10,6 +11,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { stylesApi, type Style, type CreateStyleDTO, type UpdateStyleDTO } from "../../features/styles/api";
 import { StyleForm } from "../../features/styles/StyleForm";
 import { exportToExcel, readFromExcel } from "../../utils/excel";
+import { RowErrors } from "../../utils/importParsing";
+import { getErrorMessage } from "../../lib/api";
 import { STYLES_TEMPLATE } from "../../utils/importTemplates";
 import { notifyMasterDataUpdated, useMasterDataSubscription } from "../../utils/masterDataEvents";
 import { toLocalDateString } from "../../utils/date";
@@ -17,6 +20,7 @@ import { toLocalDateString } from "../../utils/date";
 export function StylesPage() {
   const [styles, setStyles] = useState<Style[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [buyerFilter, setBuyerFilter] = useState<string>("ALL");
@@ -25,11 +29,13 @@ export function StylesPage() {
 
   const loadStyles = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await stylesApi.getStyles();
       setStyles(data);
     } catch (e) {
       console.error(e);
+      setLoadError(getErrorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -77,23 +83,59 @@ export function StylesPage() {
   };
 
   const handleImport = async (file: File) => {
+    if (loadError) {
+      alert("The existing styles could not be loaded, so the file can't be checked against them. Press Retry first.");
+      return;
+    }
+    let data: Record<string, any>[];
     try {
-      const data = await readFromExcel<any>(file);
-      for (const row of data) {
-        await stylesApi.createStyle({
-          styleNo: row["Style No"],
-          buyer: String(row["Buyer"] ?? "").trim() || null,
-          description: row["Description"] || "",
-          productType: row["Product Type"] || "",
-          season: row["Season"] || "",
-          active: String(row["Status"] ?? "Active").trim().toLowerCase() !== "inactive"
-        });
-      }
-      await loadStyles();
-      alert("Styles imported successfully!");
+      data = await readFromExcel<Record<string, any>>(file);
     } catch (err) {
-      console.error(err);
-      alert("Failed to import styles. Please verify Excel column headers.");
+      alert(`Could not read the file: ${getErrorMessage(err)}`);
+      return;
+    }
+    if (data.length === 0) {
+      alert("The file has no data rows.");
+      return;
+    }
+
+    // Validate every row first so a bad row doesn't leave a half-imported file
+    const errors = new RowErrors();
+    const seen = new Map<string, number>();
+    const rows = data.map((row, i) => {
+      const styleNo = String(row["Style No"] ?? "").trim();
+      const key = styleNo.toUpperCase();
+      if (!styleNo) errors.add(i, "Style No is required");
+      else if (seen.has(key)) errors.add(i, `Style No ${styleNo} is repeated (also on row ${seen.get(key)! + 2})`);
+      else {
+        seen.set(key, i);
+        if (styles.some(s => s.styleNo.trim().toUpperCase() === key)) errors.add(i, `Style No ${styleNo} already exists`);
+      }
+      return {
+        styleNo,
+        buyer: String(row["Buyer"] ?? "").trim() || null,
+        description: row["Description"] || "",
+        productType: row["Product Type"] || "",
+        season: row["Season"] || "",
+        active: String(row["Status"] ?? "Active").trim().toLowerCase() !== "inactive"
+      };
+    });
+    if (!errors.ok) {
+      alert(`Nothing was imported. Fix these rows and try again:\n\n${errors.summary()}`);
+      return;
+    }
+
+    let imported = 0;
+    try {
+      for (const row of rows) {
+        await stylesApi.createStyle(row);
+        imported++;
+      }
+      alert(`${imported} styles imported successfully.`);
+    } catch (err) {
+      alert(`Imported ${imported} of ${rows.length} styles, then stopped at row ${imported + 2}: ${getErrorMessage(err)}`);
+    } finally {
+      await loadStyles();
     }
   };
 
@@ -229,6 +271,8 @@ export function StylesPage() {
         {/* Table Content */}
         {loading ? (
           <SkeletonTable rows={5} cols={6} />
+        ) : loadError ? (
+          <LoadErrorPanel what="styles" message={loadError} onRetry={loadStyles} />
         ) : filteredStyles.length === 0 ? (
           <EmptyState title="No styles found" description="Try adjusting your search criteria or register a new style." />
         ) : (

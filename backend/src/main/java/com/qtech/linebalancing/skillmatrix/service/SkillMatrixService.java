@@ -124,7 +124,7 @@ public class SkillMatrixService {
             SkillMatrixHistoryLog history = SkillMatrixHistoryLog.builder()
                     .operator(operator).operation(operation)
                     .oldRating(oldRating).newRating(request.getRating())
-                    .updatedBy("Manager")
+                    .updatedBy(com.qtech.linebalancing.auth.service.CurrentUser.name())
                     .build();
             historyLogRepository.save(history);
         }

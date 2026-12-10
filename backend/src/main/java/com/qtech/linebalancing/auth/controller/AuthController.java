@@ -38,6 +38,7 @@ public class AuthController {
     private final SecurityContextRepository securityContextRepository;
     private final LoginAttemptService loginAttemptService;
     private final UserService userService;
+    private final com.qtech.linebalancing.auth.service.AppUserDetailsService userDetailsService;
 
     /** Issues the XSRF-TOKEN cookie so the SPA can send its first state-changing request (login). */
     @GetMapping("/csrf")
@@ -97,8 +98,15 @@ public class AuthController {
 
     @PutMapping("/password")
     public ApiResponse<Void> changePassword(@AuthenticationPrincipal AppUserPrincipal principal,
-                                            @Valid @RequestBody ChangePasswordRequest body) {
+                                            @Valid @RequestBody ChangePasswordRequest body,
+                                            HttpServletRequest request, HttpServletResponse response) {
         userService.changeOwnPassword(principal.getId(), body.currentPassword(), body.newPassword());
+        // Other sessions were revoked; keep this one signed in with a fresh authentication
+        AppUserPrincipal refreshed = (AppUserPrincipal) userDetailsService.loadUserByUsername(principal.getEmail());
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(refreshed, null, refreshed.getAuthorities()));
+        SecurityContextHolder.setContext(context);
+        securityContextRepository.saveContext(context, request, response);
         return ApiResponse.success("Password changed");
     }
 }

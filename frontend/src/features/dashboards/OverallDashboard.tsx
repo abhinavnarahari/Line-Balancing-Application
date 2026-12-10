@@ -302,13 +302,15 @@ export function OverallDashboard({
     const summaryData = [
       { Metric: "Active Orders", Value: kpis.activeOrders, Details: `${kpis.totalOrders} total orders in system` },
       { Metric: "Active Lines", Value: `${kpis.runningLines}/${kpis.activeLines}`, Details: `${kpis.totalLines} total lines configured` },
-      { Metric: "Plant Target Efficiency", Value: `${kpis.avgLineEfficiency}%`, Details: "Weighted target efficiency across active lines" },
+      { Metric: "Plant Efficiency (measured)", Value: kpis.measuredEfficiency != null ? `${kpis.measuredEfficiency}%` : "—", Details: "Earned ÷ worked minutes from today's production logs" },
+      { Metric: "Plant Target Efficiency", Value: `${kpis.avgLineEfficiency}%`, Details: "Average planned/target efficiency of active lines" },
+      { Metric: "Reject Rate", Value: liveProd.rejectRatePercent != null ? `${liveProd.rejectRatePercent}%` : "—", Details: "Rejects ÷ pieces checked (good + rejects), all operations today" },
       { Metric: "Today's Good Pieces Produced", Value: kpis.todayProducedGoodPcs, Details: "Live piece logs from production floor" },
       { Metric: "Today's Daily Target", Value: kpis.todayTargetPcs, Details: "Aggregate shift planned piece target" },
       { Metric: "Target Attainment %", Value: `${kpis.todayAttainmentPercent}%`, Details: "Good pieces / Daily target" },
       { Metric: "Live Hourly Run-Rate", Value: `${kpis.liveHourlyRunRate} pcs/hr`, Details: "Current factory output rate" },
       { Metric: "Active Shift", Value: kpis.activeShiftTiming, Details: "Current active shift schedule" },
-      { Metric: "Workforce Present", Value: `${workforce.presentToday}/${workforce.totalActive}`, Details: `${workforce.floaterPoolCount} floaters in reserve` },
+      { Metric: "Workforce Present", Value: workforce.attendanceMarked > 0 ? `${workforce.presentToday}/${workforce.totalActive}` : "Not marked", Details: workforce.attendanceMarked > 0 ? `${workforce.floaterPoolCount} floaters in reserve` : "Attendance not taken yet today" },
       { Metric: "Line Manning Fulfillment", Value: `${kpis.manningFulfillmentPercent}%`, Details: `${kpis.totalDeployedAcrossLines}/${kpis.totalRequiredAcrossLines} operators seated` },
       { Metric: "Total Machines in Use", Value: `${machineSnapshot.inUseCount}/${machineSnapshot.totalMachines}`, Details: `${machineSnapshot.utilizationPercent}% fleet utilization` },
     ];
@@ -459,15 +461,15 @@ export function OverallDashboard({
         />
         <KpiCard
           label="Plant efficiency"
-          value={kv(`${kpis.avgLineEfficiency}%`)}
-          caption={`${kpis.effectiveBulletins} active OBs`}
-          progress={kpis.avgLineEfficiency}
+          value={kv(kpis.measuredEfficiency != null ? `${kpis.measuredEfficiency}%` : "—")}
+          caption={kpis.measuredEfficiency != null ? `Measured today · target ${kpis.avgLineEfficiency}%` : `No production logged today · target ${kpis.avgLineEfficiency}%`}
+          progress={kpis.measuredEfficiency ?? undefined}
           to="/operation-bulletins"
         />
         <KpiCard
           label="Floor workforce"
-          value={kv(`${workforce.presentToday}/${workforce.totalActive}`)}
-          caption={`${workforce.floaterPoolCount} floaters ready`}
+          value={kv(workforce.attendanceMarked > 0 ? `${workforce.presentToday}/${workforce.totalActive}` : "—")}
+          caption={workforce.attendanceMarked > 0 ? `${workforce.floaterPoolCount} floaters ready` : "Attendance not marked yet today"}
           to="/skill-matrix"
         />
         <KpiCard
@@ -498,7 +500,7 @@ export function OverallDashboard({
         >
           <div className="grid grid-cols-2 sm:grid-cols-4 border-b border-[#F0EAE0] divide-x divide-[#F0EAE0]">
             <OutputStat label="Good pieces" value={liveProd.totalGoodToday.toLocaleString()} unit="pcs">
-              {liveProd.totalRejectToday > 0 ? `${liveProd.totalRejectToday} rejects logged` : "0 defect rejects"}
+              {liveProd.rejectRatePercent != null ? `Reject rate ${liveProd.rejectRatePercent}% (${liveProd.totalRejectToday} rejects)` : "No rejects logged"}
             </OutputStat>
             <OutputStat label="Shift target" value={liveProd.dailyPlannedTarget.toLocaleString()} unit="pcs">
               Across {activeLineCount} active lines
@@ -524,7 +526,7 @@ export function OverallDashboard({
             <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-2 gap-2.5">
               {[
                 { label: "Total active", value: workforce.totalActive },
-                { label: "Present today", value: workforce.presentToday },
+                { label: "Present today", value: workforce.attendanceMarked > 0 ? workforce.presentToday : "Not marked" },
                 { label: "Avg skill level", value: `L${workforce.avgSkillRating} / 4` },
                 { label: "Floater pool", value: workforce.floaterPoolCount },
               ].map((m) => (

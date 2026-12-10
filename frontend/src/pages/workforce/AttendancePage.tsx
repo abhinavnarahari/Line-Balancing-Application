@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Check, X, Clock, Calendar, Search, Fingerprint, History, CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, X, Clock, Calendar, Search, History, CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { PageHeader, DataCard, EmptyState, PremiumSelect, type PremiumSelectOption } from "../../components/ui/PremiumUI";
 import { Button } from "../../components/ui/Button";
 
@@ -12,6 +12,7 @@ import { shiftAssignmentApi, type ShiftAssignment } from "../../features/shift-a
 import { cn } from "../../utils/cn";
 import { notifyMasterDataUpdated, useMasterDataSubscription } from "../../utils/masterDataEvents";
 import { toLocalDateString } from "../../utils/date";
+import { getErrorMessage } from "../../lib/api";
 
 // Utility for status styling
 // Utility for status styling
@@ -50,7 +51,6 @@ export function AttendancePage() {
   const [pendingAttendance, setPendingAttendance] = useState<Record<string | number, AttendanceStatus>>({});
   const [customCheckInTimes, setCustomCheckInTimes] = useState<Record<string | number, string>>({});
   const [notificationBanner, setNotificationBanner] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // History State
@@ -171,8 +171,13 @@ export function AttendancePage() {
 
     if (customTime) {
       setCustomCheckInTimes(prev => ({ ...prev, [operatorId]: customTime }));
+    } else if (status === "LATE" && date === toLocalDateString()) {
+      // Marking today: the arrival time is now
+      const now = new Date();
+      const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:00`;
+      setCustomCheckInTimes(prev => ({ ...prev, [operatorId]: timeStr }));
     } else if (status === "LATE") {
-      // Default late check-in to 15 minutes past shift start (e.g. 07:15 if shift is 07:00)
+      // A past day: the real arrival time isn't known, so record 15 minutes past shift start (e.g. 07:15 for 07:00)
       const [sh = 7, sm = 0] = shiftStart.split(":").map(Number);
       const lateM = (sm + 15) % 60;
       const lateH = sh + Math.floor((sm + 15) / 60);
@@ -185,9 +190,14 @@ export function AttendancePage() {
 
   const handleSubmit = async () => {
     if (Object.keys(pendingAttendance).length === 0) return;
+    if (date > toLocalDateString()) {
+      alert("Attendance can't be marked for a future date. Pick today or an earlier day.");
+      return;
+    }
     
     setLoading(true);
     let lateCount = 0;
+    const saved: string[] = [];
     try {
       for (const [operatorId, status] of Object.entries(pendingAttendance)) {
         const assignedShiftId = assignments.find(a => 
@@ -206,6 +216,7 @@ export function AttendancePage() {
           status,
           checkInTime: status === "ABSENT" || status === "ON_LEAVE" ? undefined : checkInTime
         });
+        saved.push(operatorId);
       }
       setPendingAttendance({});
       setCustomCheckInTimes({});
@@ -217,53 +228,19 @@ export function AttendancePage() {
         setNotificationBanner(`✓ Saved. Manager notification dispatched for ${lateCount} late check-in(s).`);
         setTimeout(() => setNotificationBanner(null), 5000);
       }
+    } catch (err) {
+      // Keep the unsaved marks on screen so they can be saved again
+      const total = Object.keys(pendingAttendance).length;
+      const failedId = Object.keys(pendingAttendance).find(id => !saved.includes(id));
+      const failed = operators.find(o => String(o.id) === String(failedId));
+      setPendingAttendance(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !saved.includes(id))));
+      try {
+        setAttendance(await attendanceApi.getAttendanceForDate(date, ""));
+      } catch { /* the list refreshes on the next load */ }
+      if (saved.length > 0) notifyMasterDataUpdated("attendance");
+      alert(`Saved ${saved.length} of ${total}. Could not save ${failed ? `${failed.name} (${failed.employeeId})` : "the next operator"}: ${getErrorMessage(err)}`);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleSimulateSync = async () => {
-    if (roster.length === 0) return;
-    setSyncing(true);
-    
-    try {
-      // Pick 5 random operators
-      const shuffled = [...roster].sort(() => 0.5 - Math.random());
-      const selected = shuffled.slice(0, Math.min(5, roster.length));
-      
-      const syncRequests = selected.map(op => {
-        // Find shift start time
-        const assignedShiftId = assignments.find(a => String(a.operatorId) === String(op.id))?.shiftId || 1;
-        const shiftObj = shifts.find(s => String(s.id) === String(assignedShiftId)) || shifts[0];
-        const [sh = 7, sm = 0] = (shiftObj?.startTime || "07:00").split(":").map(Number);
-
-        // 50% chance of on-time (7:00), 50% chance of late (7:15 to 7:45)
-        const isLate = Math.random() > 0.5;
-        const lateMinutes = isLate ? 15 + Math.floor(Math.random() * 30) : 0;
-        const totalMinutes = sm + lateMinutes;
-        const finalHour = sh + Math.floor(totalMinutes / 60);
-        const finalMin = totalMinutes % 60;
-        const timeStr = `${String(finalHour).padStart(2, "0")}:${String(finalMin).padStart(2, "0")}:00`;
-        
-        return {
-          employeeId: op.employeeId,
-          attendanceDate: date,
-          checkInTime: timeStr
-        };
-      });
-      
-      await attendanceApi.syncBiometric(syncRequests);
-      
-      // Reload data
-      const attData = await attendanceApi.getAttendanceForDate(date, "");
-      setAttendance(attData);
-      notifyMasterDataUpdated("attendance");
-      setNotificationBanner("✓ Biometric punch synced. Late check-ins automatically triggered Manager Alerts.");
-      setTimeout(() => setNotificationBanner(null), 6000);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setSyncing(false);
     }
   };
 
@@ -330,14 +307,6 @@ export function AttendancePage() {
         eyebrow="Workforce"
         title="Attendance Dashboard"
 
-        action={
-          activeTab === "TOOL" && (
-            <Button onClick={handleSimulateSync} disabled={syncing} size="md">
-              <Fingerprint className={`h-4 w-4 mr-1.5 ${syncing ? 'animate-pulse' : ''}`} />
-              {syncing ? 'Syncing...' : 'Simulate Biometric Sync'}
-            </Button>
-          )
-        }
       />
 
       {/* Tabs */}
@@ -411,6 +380,7 @@ export function AttendancePage() {
                   <input
                     type="date"
                     value={date}
+                    max={toLocalDateString()}
                     onChange={(e) => setDate(e.target.value)}
                     className="h-10 bg-white border border-[#E2E8F0] rounded-sm px-3 text-sm text-[#0F172A] focus:outline-none focus:border-[#9C5B3C] focus:ring-1 focus:ring-[#9C5B3C]/20 w-full"
                   />

@@ -326,19 +326,19 @@ public class EngineeringSkill implements Skill {
                 The bottleneck station (longest effective time) sets the line's output.""");
         TERMS.put("takt", """
                 **Takt time** is the pace the customer demand requires: takt (s) = 3600 ÷ required pieces per hour. \
-                In SewNexa's capacity planning the hourly target comes from order quantity ÷ available days ÷ net working hours.""");
+                In Made2Balance's capacity planning the hourly target comes from order quantity ÷ available days ÷ net working hours.""");
         TERMS.put("pitch", """
                 **Pitch time** is the planned time per station. Design pitch = takt × planned efficiency; \
                 for a given team, pitch = total SMV × 60 ÷ number of operators. Any operation longer than the pitch is a bottleneck \
                 and needs parallel operators.""");
         TERMS.put("smv", """
                 **SMV (Standard Minute Value)** is the standard time, in minutes, to complete an operation (or the whole garment, \
-                as the sum in an operation bulletin). SewNexa stores SMVs in minutes; 0.45 min = 27 s.""");
+                as the sum in an operation bulletin). Made2Balance stores SMVs in minutes; 0.45 min = 27 s.""");
         TERMS.put("sam", """
                 **SAM (Standard Allowed Minutes)** is used interchangeably with SMV: the standard minutes for one piece. \
                 Earned minutes = good pieces × SAM.""");
         TERMS.put("efficiency", """
-                SewNexa uses two efficiency measures:
+                Made2Balance uses two efficiency measures:
                 - **Operator / piece-log efficiency** = earned minutes (good pieces × SAM) ÷ minutes worked × 100 (Production Monitoring).
                 - **Hourly-board efficiency** = actual output ÷ target output × 100.""");
         TERMS.put("bottleneck", """
@@ -356,7 +356,7 @@ public class EngineeringSkill implements Skill {
     private Answer formula(AnalyzedQuestion q) {
         for (Map.Entry<String, String> e : TERMS.entrySet()) {
             if (q.normalized().contains(e.getKey())) {
-                return Answer.of(e.getValue(), List.of("SewNexa calculation rules"), List.of("Balance a bulletin with 10 operators", "Explain line balance efficiency"));
+                return Answer.of(e.getValue(), List.of("Made2Balance calculation rules"), List.of("Balance a bulletin with 10 operators", "Explain line balance efficiency"));
             }
         }
         return Answer.of("I can explain these terms: " + String.join(", ", List.of("SMV", "SAM", "takt time", "pitch time", "efficiency",

@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
+import { useCanPlan } from "../../features/auth/AuthContext";
 import {
   Plus, Search, ChevronDown, ShoppingBag, Activity,
   Clock, Package, Layers,
@@ -78,6 +79,7 @@ function getPlannedCountdown(plannedDateStr?: string): number | null {
 }
 
 export function OrdersPage() {
+  const canPlan = useCanPlan();
   const [orders, setOrders] = useState<Order[]>([]);
   const [styles, setStyles] = useState<Style[]>([]);
   const [sizes, setSizes] = useState<Size[]>([]);
@@ -97,6 +99,7 @@ export function OrdersPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const [deletingOrder, setDeletingOrder] = useState<Order | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -156,7 +159,8 @@ export function OrdersPage() {
       await loadData();
     } catch (err: any) {
       console.error("Failed to delete order:", err);
-      showToast(`❌ ${err?.response?.data?.message || err?.message || "Failed to delete order"}`);
+      // Shown inside the dialog: a toast would sit behind the modal overlay
+      setDeleteError(getErrorMessage(err, "Failed to delete order"));
     }
   };
 
@@ -313,10 +317,10 @@ export function OrdersPage() {
         title="Order Register & Breakdown"
         showImportExport={true}
         onExport={handleExport}
-        onImport={handleImport}
+        onImport={canPlan ? handleImport : undefined}
         importTemplate={ORDERS_TEMPLATE}
 
-        action={
+        action={canPlan &&
           <div className="flex items-center gap-2.5">
             <Button
               onClick={() => {
@@ -744,6 +748,8 @@ export function OrdersPage() {
                         <div className="relative inline-block">
                           <select
                             value={order.status}
+                            disabled={!canPlan}
+                            title={canPlan ? undefined : "View only"}
                             onChange={e => handleStatusChange(order.id || 0, e.target.value)}
                             className={`text-xs font-bold tracking-tight px-3 py-1.5 rounded-xl border appearance-none pr-8 cursor-pointer focus:outline-none focus:ring-2 transition-all shadow-2xs ${
                               order.status === "PLANNED"
@@ -766,7 +772,7 @@ export function OrdersPage() {
 
                       {/* Column 7: Actions */}
                       <td className="py-3.5 px-5 align-middle text-right whitespace-nowrap pr-6" onClick={e => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-1.5">
+                        {canPlan && <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
@@ -780,13 +786,13 @@ export function OrdersPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setDeletingOrder(order)}
+                            onClick={() => { setDeleteError(null); setDeletingOrder(order); }}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 transition-colors cursor-pointer shadow-2xs"
                             title={`Delete Order ${order.orderNo}`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                        </div>
+                        </div>}
                       </td>
                     </tr>
                   );
@@ -968,14 +974,20 @@ export function OrdersPage() {
             <div>
               <h4 className="text-sm font-bold text-slate-900">Delete Order {deletingOrder?.orderNo}?</h4>
               <p className="text-xs text-slate-500">
-                Buyer: <strong className="text-slate-800">{deletingOrder?.buyer}</strong> · Total: <strong className="text-slate-800">{deletingOrder?.totalQuantity?.toLocaleString()} pcs</strong>
+                Buyer: <strong className="text-slate-800">{deletingOrder?.buyer || "—"}</strong> · Total: <strong className="text-slate-800">{deletingOrder?.totalQuantity?.toLocaleString()} pcs</strong>
               </p>
             </div>
           </div>
 
           <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200">
-            Are you sure you want to permanently remove this production order? Any linked planned lines and balance configurations for this order will also be cleaned up.
+            Are you sure you want to permanently remove this production order? An order that already has a line plan, capacity plan, line design or recorded production can't be deleted — put it ON_HOLD instead.
           </p>
+
+          {deleteError && (
+            <p role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 p-3 rounded-xl border border-rose-200">
+              {deleteError}
+            </p>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
             <Button type="button" variant="ghost" onClick={() => setDeletingOrder(null)}>
@@ -995,7 +1007,7 @@ export function OrdersPage() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-8 z-50 bg-[#221912] text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-top-4 duration-200">
+        <div className="fixed top-20 right-8 z-[10001] bg-[#221912] text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-top-4 duration-200">
           <span className="text-xs font-bold">{toastMessage}</span>
         </div>
       )}

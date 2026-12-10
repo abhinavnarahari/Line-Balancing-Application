@@ -20,6 +20,8 @@ public class CapacityPlanRequest {
 
     private Integer availableDays = 1;
     private Integer targetHourlyOutput;
+    /** Pieces per shift shown on the planning screen; makes the saved takt/pitch match the screen exactly */
+    private Integer targetShiftOutput;
     private Double plannedEfficiency = 80.0;
     private String allowancePfd = "5,4,1";
     private Double totalSmvMinutes;

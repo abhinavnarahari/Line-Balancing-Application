@@ -13,6 +13,6 @@ public interface MachineRepository extends JpaRepository<Machine, Long> {
     List<Machine> findByLineId(Long lineId);
     List<Machine> findByMachineType(String machineType);
     Optional<Machine> findByMachineCode(String machineCode);
-    boolean existsByMachineCode(String machineCode);
-    boolean existsByMachineCodeAndIdNot(String machineCode, Long id);
+    boolean existsByMachineCodeIgnoreCase(String machineCode);
+    boolean existsByMachineCodeIgnoreCaseAndIdNot(String machineCode, Long id);
 }

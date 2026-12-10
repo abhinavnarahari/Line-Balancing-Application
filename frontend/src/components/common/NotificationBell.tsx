@@ -292,7 +292,7 @@ export function NotificationBell() {
                         type="button"
                         onClick={e => handleDelete(item.id, e)}
                         className="w-6 h-6 rounded-md hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition-colors"
-                        title="Dismiss"
+                        title="Dismiss (hides it for you only)"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

@@ -10,6 +10,17 @@ export interface ColourRow {
 let seq = 0;
 export const newColourRow = (color = ""): ColourRow => ({ id: `c${Date.now()}-${seq++}`, color, qty: {} });
 
+/** Sanity limits, matching the server (OrderService). */
+export const MAX_LINE_QUANTITY = 1_000_000;
+export const MAX_ORDER_QUANTITY = 10_000_000;
+
+/** True when a quantity cell holds something other than blank or a whole number within the limit. */
+export const isBadQty = (v: string | undefined) => {
+  const t = String(v ?? "").trim();
+  if (t === "") return false;
+  return !/^\d+$/.test(t) || Number(t) > MAX_LINE_QUANTITY;
+};
+
 const toInt = (v: string | undefined) => {
   const n = Number(String(v ?? "").trim());
   return Number.isInteger(n) && n > 0 ? n : 0;
@@ -38,6 +49,13 @@ export function checkColourRows(type: OrderType, rows: ColourRow[]): string[] {
   const problems: string[] = [];
   const used = rows.filter(r => rowTotal(r) > 0 || r.color.trim());
   const withQty = rows.filter(r => rowTotal(r) > 0);
+  const bad = rows.flatMap(r => Object.values(r.qty)).filter(isBadQty);
+  if (bad.length > 0) {
+    problems.push(`Quantities must be whole numbers from 0 to ${MAX_LINE_QUANTITY.toLocaleString()} (check: ${bad.slice(0, 3).map(v => `"${v}"`).join(", ")}).`);
+  }
+  if (grandTotal(rows) > MAX_ORDER_QUANTITY) {
+    problems.push(`The order totals ${grandTotal(rows).toLocaleString()} pcs; the maximum is ${MAX_ORDER_QUANTITY.toLocaleString()}.`);
+  }
   if (withQty.length === 0) problems.push("Enter a quantity for at least one size.");
   used.forEach((r, i) => {
     if (!r.color.trim()) problems.push(`Colour ${i + 1} has quantities but no colour name.`);

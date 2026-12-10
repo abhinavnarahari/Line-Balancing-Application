@@ -74,13 +74,13 @@ public class QuestionAnalyzer {
         CUES.put(Intent.ALERTS, List.of(cue("alerts?|notifications?|warnings?|unread", 4)));
         CUES.put(Intent.OVERVIEW, List.of(cue("overview|summary of (?:the )?(?:data|factory|application|system)|master data|how many records|what data", 4)));
         CUES.put(Intent.HOW_TO, List.of(cue("how (?:do|can|should) (?:i|we|you)|how to|where (?:do|can) (?:i|we)|where is|steps? to|guide me|walk me through|navigate|tutorial|how does (?:the )?[a-z0-9 ]{1,40} work|how (?:is|are) [a-z0-9 ]{1,30} (?:used|managed|recorded)", 4)));
-        CUES.put(Intent.GREETING, List.of(cue("what can you do|what do you know|who are you|your capabilities|help me|what can i ask|how does (?:this|the) (?:app|application|system|sewnexa) work|what is sewnexa|features of sewnexa|what are the features", 6)));
+        CUES.put(Intent.GREETING, List.of(cue("what can you do|what do you know|who are you|your capabilities|help me|what can i ask|how does (?:this|the) (?:app|application|system|sewnexa|made2balance) work|what is (?:sewnexa|made2balance|made 2 balance)|features of (?:sewnexa|made2balance|made 2 balance)|what are the features", 6)));
     }
 
     /** Words that show a question is about this application even when no record is named. */
-    private static final Pattern DOMAIN = Pattern.compile("\\b(?:sewnexa|app|application|factory|plant|floor|garment|sewing|operators?|workers?|operations?|smv|sam|styles?|orders?|po|buyers?|lines?|bulletins?|shifts?|machines?|attendance|absent|present|production|output|efficiency|skills?|takt|pitch|balanc\\w*|capacity|pieces|pcs|rejects?|defects?|wip|bottlenecks?|target|alerts?|notifications?|dashboard|placement|allocation|optimizer|monitoring|users?|password|login|role)\\b");
+    private static final Pattern DOMAIN = Pattern.compile("\\b(?:sewnexa|made2balance|app|application|factory|plant|floor|garment|sewing|operators?|workers?|operations?|smv|sam|styles?|orders?|po|buyers?|lines?|bulletins?|shifts?|machines?|attendance|absent|present|production|output|efficiency|skills?|takt|pitch|balanc\\w*|capacity|pieces|pcs|rejects?|defects?|wip|bottlenecks?|target|alerts?|notifications?|dashboard|placement|allocation|optimizer|monitoring|users?|password|login|role)\\b");
 
-    private static final Pattern GREETING_ONLY = Pattern.compile("^(?:hi|hii|hello|hey|hai|good (?:morning|afternoon|evening)|namaste|thanks|thank you|ok|okay)(?: there| team| sewnexa)?$");
+    private static final Pattern GREETING_ONLY = Pattern.compile("^(?:hi|hii|hello|hey|hai|good (?:morning|afternoon|evening)|namaste|thanks|thank you|ok|okay)(?: there| team| sewnexa| made2balance)?$");
     private static final Pattern FOLLOW_UP = Pattern.compile("^(?:and|what about|how about|same for|also|then|for|now)\\b");
     private static final Pattern PRONOUN = Pattern.compile("\\b(?:it|its|it s|this|that|they|them|their|same)\\b");
 

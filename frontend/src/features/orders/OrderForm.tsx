@@ -142,6 +142,15 @@ export function OrderForm({ styles, sizes, existingOrders = [], initialData, onS
       return;
     }
 
+    // Same rule as the server: refused on a new order or when either date is changed
+    const datesChanged = !initialData
+      || formData.plannedCompletionDate !== (initialData.plannedCompletionDate || initialData.deliveryDate)
+      || formData.deliveryDate !== initialData.deliveryDate;
+    if (datesChanged && formData.plannedCompletionDate && formData.deliveryDate && formData.plannedCompletionDate > formData.deliveryDate) {
+      setError("Planned to complete date cannot be later than the delivery date.");
+      return;
+    }
+
     const problems = checkColourRows(orderType, colourRows);
     if (problems.length > 0) {
       setError(problems.join(" "));

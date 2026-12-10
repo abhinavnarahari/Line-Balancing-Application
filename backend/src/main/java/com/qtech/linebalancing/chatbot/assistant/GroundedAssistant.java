@@ -15,7 +15,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * SewNexa AI orchestrator. Pipeline:
+ * Made2Balance AI orchestrator. Pipeline:
  * <ol>
  *   <li>Understand: rule-based {@link QuestionAnalyzer} (entities resolved only against application records);
  *       optional {@link LlmIntentRouter} only when the rules cannot route the question.</li>
@@ -94,7 +94,7 @@ public class GroundedAssistant {
             try {
                 answer = readOnlyTx.execute(status -> skills.get(finalQ.intent()).answer(finalQ));
             } catch (RuntimeException e) {
-                log.error("SewNexa AI failed answering intent {} for '{}'", finalQ.intent(), message, e);
+                log.error("Made2Balance AI failed answering intent {} for '{}'", finalQ.intent(), message, e);
                 answer = Answer.notAvailable("I couldn't read the data needed to answer that just now. Please try again in a moment.", List.of());
             }
         }
@@ -104,7 +104,7 @@ public class GroundedAssistant {
         Intent remembered = isAnswerIntent(q.intent()) ? q.intent() : (previous != null ? previous.intent() : null);
         ConversationState state = remembered == null ? previous : new ConversationState(remembered, resolved.isEmpty() && previous != null ? previous.entities() : resolved);
 
-        log.info("SewNexa AI intent={} routedBy={} entities={} dataAvailable={} in {} ms", q.intent(), routedBy,
+        log.info("Made2Balance AI intent={} routedBy={} entities={} dataAvailable={} in {} ms", q.intent(), routedBy,
                 resolved, answer.dataAvailable(), System.currentTimeMillis() - started);
         return new Reply(withSources(answer), q.intent(), routedBy, state);
     }
@@ -143,7 +143,7 @@ public class GroundedAssistant {
         }
         EntityType type = q.intent().primaryEntity();
         List<EntityRef> options = catalog.all(type);
-        if (options.isEmpty()) return Answer.notAvailable("There are no " + type.label() + "s in SewNexa yet.", List.of());
+        if (options.isEmpty()) return Answer.notAvailable("There are no " + type.label() + "s in Made2Balance yet.", List.of());
         String list = options.stream().limit(8).map(EntityRef::display).collect(Collectors.joining(", "));
         return Answer.notAvailable("Which " + type.label() + " do you mean? For example: " + list + (options.size() > 8 ? ", …" : "") + ".",
                 options.stream().limit(3).map(r -> rephrase(q.intent(), r)).toList());

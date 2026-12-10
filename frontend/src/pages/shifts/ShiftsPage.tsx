@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { LoadErrorPanel } from "../../components/common/LoadErrorPanel";
 import { Plus, Clock, Moon, CheckCircle2, Activity } from "lucide-react";
 import { motion } from "framer-motion";
 import type { Shift, CreateShiftDTO, UpdateShiftDTO } from "../../features/shifts/types";
@@ -26,17 +27,20 @@ function getShiftDurationHours(start: string, end: string): number {
 export function ShiftsPage() {
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingShift, setEditingShift] = useState<Shift | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const loadShifts = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       setShifts(await shiftsApi.getShifts());
       setRefreshKey(prev => prev + 1);
     } catch (e) {
       console.error(e);
+      setLoadError(getErrorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -141,6 +145,7 @@ export function ShiftsPage() {
       if (!shiftName) errors.add(i, "Name is required");
       if (!startTime) errors.add(i, `Start Time must be HH:mm (got "${row["Start Time"] ?? ""}")`);
       if (!endTime) errors.add(i, `End Time must be HH:mm (got "${row["End Time"] ?? ""}")`);
+      if (startTime && endTime && startTime === endTime) errors.add(i, "Start Time and End Time can't be the same");
       return { shiftCode, shiftName, startTime: startTime ?? "", endTime: endTime ?? "",
                active: String(row["Status"] ?? "Active").trim().toLowerCase() !== "inactive" };
     });
@@ -282,13 +287,14 @@ export function ShiftsPage() {
       </Modal>
 
       {/* ── Shift Cards & Summary Grid ────────────────────────────── */}
-      <ShiftList
+      {loadError && <LoadErrorPanel what="shifts" message={loadError} onRetry={loadShifts} />}
+      {!loadError && <ShiftList
         shifts={shifts}
         onEdit={handleEdit}
         onToggleActive={handleToggleActive}
         onDelete={handleDelete}
         loading={loading}
-      />
+      />}
     
       {/* ── Change History Audit ──────────────────────────────────── */}
       <RecentActivityLog key={refreshKey} entityType="SHIFT" />

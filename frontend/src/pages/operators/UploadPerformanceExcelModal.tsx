@@ -1,4 +1,5 @@
 import React, { useState, useRef } from "react";
+import { getErrorMessage } from "../../lib/api";
 import * as XLSX from "xlsx";
 import { Upload, Download, FileSpreadsheet, AlertCircle, CheckCircle2 } from "lucide-react";
 import { Modal } from "../../components/ui/Modal";
@@ -317,7 +318,7 @@ export function UploadPerformanceExcelModal({
       setParseErrors([]);
     } catch (err) {
       console.error("Failed to upload batch performance logs:", err);
-      alert("Failed to save performance test logs. Please try again.");
+      alert(getErrorMessage(err, "Failed to save performance test logs. Please try again."));
     } finally {
       setUploading(false);
     }

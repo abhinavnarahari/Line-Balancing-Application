@@ -38,7 +38,7 @@ export function ApprovalApplyModal({
             </div>
             <div>
               <h3 className="text-sm font-bold text-[#221912]">
-                {isApprove ? "IE Formal Plan Sign-Off & Approval" : "Deploy Operator Allocation to Floor Lines"}
+                {isApprove ? "IE Formal Plan Sign-Off & Approval" : "Mark Allocation as Applied"}
               </h3>
               <p className="text-[11px] font-mono font-semibold text-[#8C7E6E]">
                 Optimization Reference: {runCode}
@@ -61,7 +61,7 @@ export function ApprovalApplyModal({
               <p className="text-[#6B5E51] leading-relaxed">
                 {isApprove
                   ? "Formal approval confirms that cycle times, machine certifications, and pitch times have been reviewed by Industrial Engineering and are achievable for the target shift."
-                  : "Floor deployment will push these operator assignments directly to the live shift roster and digital shopfloor line boards across all designated sewing floors."}
+                  : "This records that the approved allocation has been put into practice. It does not change any line plan: move operators on the floor in Planned Lines & Balancing, where each line plan is saved and released."}
               </p>
             </div>
           </div>
@@ -154,7 +154,7 @@ export function ApprovalApplyModal({
                   : "bg-[#9C5B3C] hover:bg-[#7A452D]"
               }`}
             >
-              {isApprove ? "Confirm IE Sign-Off & Approval" : "Deploy to Shopfloor Lines"}
+              {isApprove ? "Confirm IE Sign-Off & Approval" : "Mark as Applied"}
             </button>
           </div>
         </form>

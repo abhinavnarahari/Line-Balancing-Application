@@ -11,6 +11,6 @@ import java.util.Optional;
 public interface SewingLineRepository extends JpaRepository<SewingLine, Long> {
     List<SewingLine> findByActive(boolean active);
     Optional<SewingLine> findByLineCode(String lineCode);
-    boolean existsByLineCode(String lineCode);
-    boolean existsByLineCodeAndIdNot(String lineCode, Long id);
+    boolean existsByLineCodeIgnoreCase(String lineCode);
+    boolean existsByLineCodeIgnoreCaseAndIdNot(String lineCode, Long id);
 }

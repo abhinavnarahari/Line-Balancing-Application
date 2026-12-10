@@ -4,6 +4,8 @@ import { createBrowserRouter, Navigate } from "react-router-dom";
 import { Layout } from "../components/common/Layout";
 import { LoginPage } from "../pages/auth/LoginPage";
 import { ProtectedRoute } from "../features/auth/ProtectedRoute";
+import { PLANNER_ROLES, defaultRouteFor } from "../features/auth/types";
+import { useAuth } from "../features/auth/AuthContext";
 
 // Masters
 const ShiftsPage = lazy(() => import("../pages/shifts/ShiftsPage").then((m) => ({ default: m.ShiftsPage })));
@@ -38,6 +40,12 @@ const LineDashboardPage = lazy(() => import("../pages/dashboards/LineDashboardPa
 const OverallDashboardPage = lazy(() => import("../pages/dashboards/OverallDashboardPage").then((m) => ({ default: m.OverallDashboardPage })));
 const OperatorAllocationPage = lazy(() => import("../pages/allocation/OperatorAllocationPage").then((m) => ({ default: m.OperatorAllocationPage })));
 
+/** Unknown addresses go to the signed-in user's own home page (not a page outside their menu). */
+function RoleHome() {
+  const { user } = useAuth();
+  return <Navigate to={user ? defaultRouteFor(user.role) : "/login"} replace />;
+}
+
 export const router = createBrowserRouter([
   // Public Authentication Route
   {
@@ -63,7 +71,7 @@ export const router = createBrowserRouter([
       // Settings & Masters
       {
         path: "settings",
-        element: <SettingsLayout />,
+        element: <ProtectedRoute roles={PLANNER_ROLES}><SettingsLayout /></ProtectedRoute>,
         children: [
           { index: true, element: <ShiftsPage /> }, // Default to shifts
           { path: "shifts",      element: <ShiftsPage /> },
@@ -99,14 +107,14 @@ export const router = createBrowserRouter([
       { path: "operation-bulletins",element: <BulletinsPage /> },
 
       // Industrial Engineering, Capacity & Line Design
-      { path: "capacity-planning",  element: <CapacityPlanningPage /> },
-      { path: "capacity_planning",  element: <CapacityPlanningPage /> },
-      { path: "line-design",        element: <LineDesignPage /> },
-      { path: "line_design",        element: <LineDesignPage /> },
+      { path: "capacity-planning",  element: <ProtectedRoute roles={PLANNER_ROLES}><CapacityPlanningPage /></ProtectedRoute> },
+      { path: "capacity_planning",  element: <ProtectedRoute roles={PLANNER_ROLES}><CapacityPlanningPage /></ProtectedRoute> },
+      { path: "line-design",        element: <ProtectedRoute roles={PLANNER_ROLES}><LineDesignPage /></ProtectedRoute> },
+      { path: "line_design",        element: <ProtectedRoute roles={PLANNER_ROLES}><LineDesignPage /></ProtectedRoute> },
 
       // Multi-Line Optimization & Balancing
-      { path: "operator-allocation",     element: <OperatorAllocationPage /> },
-      { path: "multi-line-optimizer",   element: <OperatorAllocationPage /> },
+      { path: "operator-allocation",     element: <ProtectedRoute roles={PLANNER_ROLES}><OperatorAllocationPage /></ProtectedRoute> },
+      { path: "multi-line-optimizer",   element: <ProtectedRoute roles={PLANNER_ROLES}><OperatorAllocationPage /></ProtectedRoute> },
       { path: "line-balance",            element: <LineBalancePage fixedMode="DELIVERY" /> },
       { path: "planned-lines",           element: <LineBalancePage fixedMode="DELIVERY" /> },
       { path: "fixed-shift-target",      element: <LineBalancePage fixedMode="SHIFT_TARGET" /> },
@@ -119,9 +127,9 @@ export const router = createBrowserRouter([
     ],
   },
 
-  // Fallback Wildcard Route -> redirect to root
+  // Fallback Wildcard Route -> the signed-in user's home page
   {
     path: "*",
-    element: <Navigate to="/" replace />,
+    element: <ProtectedRoute><RoleHome /></ProtectedRoute>,
   },
 ]);

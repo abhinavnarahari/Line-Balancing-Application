@@ -12,4 +12,6 @@ public interface LinePlanRepository extends JpaRepository<LinePlan, Long> {
     Optional<LinePlan> findFirstByOrderIdOrderByIdAsc(Long orderId);
     boolean existsByOrderId(Long orderId);
     void deleteByOrderId(Long orderId);
+    /** Plans of a line in a given status (e.g. "active" = released to the floor), newest first. */
+    java.util.List<LinePlan> findByLine_IdAndStatusOrderByIdDesc(Long lineId, String status);
 }

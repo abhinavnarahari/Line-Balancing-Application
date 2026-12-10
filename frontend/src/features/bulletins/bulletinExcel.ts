@@ -1,14 +1,15 @@
 import * as XLSX from "xlsx";
 import { readFromExcel, saveWorkbook } from "../../utils/excel";
 import { 
-  bulletinsApi, 
+  bulletinsApi,
+  isBulletinEditable,
   type OperationBulletin, 
   type CreateBulletinDTO, 
   type BulletinLine,
   type BulletinStatus 
 } from "./api";
-import { operationsApi, type Operation } from "../operations/api";
-import { stylesApi, type Style } from "../styles/api";
+import type { Operation } from "../operations/api";
+import type { Style } from "../styles/api";
 import { notifyMasterDataUpdated } from "../../utils/masterDataEvents";
 import { toLocalDateString } from "../../utils/date";
 import { clampRating, DEFAULT_REQUIRED_RATING } from "../skill-matrix/skillScale";
@@ -395,8 +396,8 @@ export async function importBulletinsFromExcel(
   let bulletinsCreated = 0;
   let bulletinsUpdated = 0;
   let totalLinesProcessed = 0;
-  let newOperationsCreated = 0;
-  let newStylesCreated = 0;
+  const newOperationsCreated = 0; // the import no longer creates masters (kept in the result for the summary dialog)
+  const newStylesCreated = 0;
 
   // Local mutable catalogs so newly created styles/ops in the same batch can be linked
   const localOps = [...existingOperations];
@@ -466,219 +467,137 @@ export async function importBulletinsFromExcel(
     };
   }
 
-  // Process each bulletin group
+  // Phase 1 — check every row and build every payload WITHOUT writing anything. Unknown styles/operations and invalid
+  // values are reported per row (they used to be auto-created / silently changed, e.g. SMV -12 → 12 s, "abc" → 30 s).
+  const planned: { code: string; existingId?: string | number; payload: CreateBulletinDTO }[] = [];
+  const findByCode = (code: string) => localOps.find(o => o.operationCode?.toUpperCase() === code.toUpperCase());
+  const findByName = (name: string) => localOps.filter(o => o.name?.toLowerCase() === name.toLowerCase());
+
   for (const [groupKey, rows] of groupedBulletins.entries()) {
-    try {
-      const firstRow = rows[0];
+    const firstRow = rows[0];
+    const rawCode = getRowValue(firstRow, ["Bulletin Code", "BulletinCode", "bulletin_code", "Code", "OB Code"]);
+    if (!rawCode) {
+      errors.push(`Bulletin '${groupKey.replace(/^NAME_|^ROW_GROUP_/, "")}': the Bulletin Code is missing.`);
+      continue;
+    }
+    const bulletinCode = String(rawCode).trim().toUpperCase();
+    const rawName = getRowValue(firstRow, ["Bulletin Name", "BulletinName", "bulletin_name", "Name", "Title"]);
+    const bulletinName = rawName ? String(rawName).trim() : `Operation Bulletin ${bulletinCode}`;
+    const description = getRowValue(firstRow, ["Description", "description", "Desc"]) || "";
+    const version = parseInt(getRowValue(firstRow, ["Version", "version", "Ver"]) || "1", 10) || 1;
+    const revisionNumber = parseInt(getRowValue(firstRow, ["Revision Number", "Revision", "revisionNumber", "Rev"]) || "1", 10) || 1;
+    const rawStatus = String(getRowValue(firstRow, ["Status", "status"]) || "DRAFT").trim().toUpperCase();
+    const validStatuses: BulletinStatus[] = ["DRAFT", "UNDER_REVIEW", "APPROVED", "RELEASED", "PUBLISHED", "ARCHIVED", "OBSOLETE"];
+    if (!validStatuses.includes(rawStatus as BulletinStatus)) {
+      errors.push(`Bulletin '${bulletinCode}': unknown status '${rawStatus}'.`);
+    }
+    const status: BulletinStatus = validStatuses.includes(rawStatus as BulletinStatus) ? (rawStatus as BulletinStatus) : "DRAFT";
+    const effectiveFrom = normalizeDate(getRowValue(firstRow, ["Effective From", "EffectiveFrom", "effective_from"]));
+    const effectiveTo = normalizeDate(getRowValue(firstRow, ["Effective To", "EffectiveTo", "effective_to"]));
 
-      // Extract Bulletin Header Fields
-      const rawCode = getRowValue(firstRow, [
-        "Bulletin Code", "BulletinCode", "bulletin_code", "Code", "OB Code"
-      ]);
-      const bulletinCode = rawCode ? String(rawCode).trim().toUpperCase() : `OB-${Date.now().toString().slice(-4)}`;
+    // Styles must already exist (create them in the Style Catalogue first)
+    const rawStyles = getRowValue(firstRow, ["Styles", "Style", "Linked Styles", "Garment Styles", "Style No", "Style Code"]);
+    const styleIds: (string | number)[] = [];
+    for (const token of String(rawStyles || "").split(",").map(x => x.trim()).filter(Boolean)) {
+      const found = localStyles.find(st => st.styleNo.toLowerCase() === token.toLowerCase() || String(st.id) === token);
+      if (found?.id) styleIds.push(found.id);
+      else errors.push(`Bulletin '${bulletinCode}': style '${token}' doesn't exist. Add it in the Style Catalogue first.`);
+    }
 
-      const rawName = getRowValue(firstRow, [
-        "Bulletin Name", "BulletinName", "bulletin_name", "Name", "Title"
-      ]);
-      const bulletinName = rawName ? String(rawName).trim() : `Operation Bulletin ${bulletinCode}`;
+    // An existing bulletin can only be replaced while it is still editable
+    const existing = existingBulletins.find(b => b.bulletinCode?.toUpperCase() === bulletinCode);
+    if (existing && !isBulletinEditable(existing.status)) {
+      errors.push(`Bulletin '${bulletinCode}' is ${existing.status} and can't be overwritten by an import. Create a new revision instead.`);
+    }
 
-      const description = getRowValue(firstRow, ["Description", "description", "Desc"]) || "";
-      const version = parseInt(getRowValue(firstRow, ["Version", "version", "Ver"]) || "1", 10) || 1;
-      const revisionNumber = parseInt(getRowValue(firstRow, ["Revision Number", "Revision", "revisionNumber", "Rev"]) || "1", 10) || 1;
+    const linesPayload: CreateBulletinDTO["lines"] = [];
+    for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+      const row = rows[rIdx];
+      const rowLabel = `Bulletin '${bulletinCode}', row ${rIdx + 1}`;
+      const opCode = String(getRowValue(row, ["Operation Code", "Op Code", "OperationCode"]) || "").trim();
+      const opName = String(getRowValue(row, ["Operation Name", "Operation", "OperationName"]) || "").trim();
+      if (!opCode && !opName) continue;
 
-      const rawStatus = String(getRowValue(firstRow, ["Status", "status"]) || "DRAFT").trim().toUpperCase();
-      const validStatuses: BulletinStatus[] = ["DRAFT", "UNDER_REVIEW", "APPROVED", "RELEASED", "PUBLISHED", "ARCHIVED", "OBSOLETE"];
-      const status: BulletinStatus = validStatuses.includes(rawStatus as any) ? (rawStatus as BulletinStatus) : "DRAFT";
+      const seqVal = parseInt(getRowValue(row, ["Sequence", "Seq", "Seq #", "Step", "Order"]) || String(rIdx + 1), 10);
+      const sequence = !isNaN(seqVal) && seqVal > 0 ? seqVal : rIdx + 1;
+      const machineType = String(getRowValue(row, ["Machine Type", "Machine", "Machinery", "machineType"]) || "Single Needle Lockstitch").trim();
 
-      const effectiveFrom = normalizeDate(getRowValue(firstRow, ["Effective From", "EffectiveFrom", "effective_from"]));
-      const effectiveTo = normalizeDate(getRowValue(firstRow, ["Effective To", "EffectiveTo", "effective_to"]));
-
-      // Resolve Style IDs
-      const rawStyles = getRowValue(firstRow, [
-        "Styles", "Style", "Linked Styles", "Garment Styles", "Style No", "Style Code"
-      ]);
-      const styleIds: (string | number)[] = [];
-
-      if (rawStyles) {
-        const styleTokens = String(rawStyles).split(",").map(s => s.trim()).filter(Boolean);
-        for (const token of styleTokens) {
-          let foundStyle = localStyles.find(
-            s => s.styleNo.toLowerCase() === token.toLowerCase() || String(s.id) === token
-          );
-          if (!foundStyle) {
-            try {
-              foundStyle = await stylesApi.createStyle({
-                styleNo: token.toUpperCase(),
-                buyer: "Master Import",
-                description: `Auto-registered during Bulletin ${bulletinCode} import`,
-                season: "Standard",
-                productType: "Garment",
-                active: true,
-              });
-              localStyles.push(foundStyle);
-              newStylesCreated += 1;
-            } catch (styleErr) {
-              console.warn(`Could not auto-create style '${token}':`, styleErr);
-            }
-          }
-          if (foundStyle && foundStyle.id) {
-            styleIds.push(foundStyle.id);
-          }
-        }
-      }
-
-      // Extract & Process Operation Lines
-      const linesPayload: CreateBulletinDTO["lines"] = [];
-
-      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
-        const row = rows[rIdx];
-
-        // Sequence
-        const seqVal = parseInt(getRowValue(row, ["Sequence", "Seq", "Seq #", "Step", "Order"]) || String(rIdx + 1), 10);
-        const sequence = !isNaN(seqVal) && seqVal > 0 ? seqVal : rIdx + 1;
-
-        // Operation Code & Name
-        const opCode = String(getRowValue(row, ["Operation Code", "Op Code", "OperationCode", "Code"]) || "").trim();
-        const opName = String(getRowValue(row, ["Operation Name", "Operation", "OperationName", "Name"]) || "").trim();
-
-        if (!opCode && !opName) continue;
-
-        // Machine Type
-        const machineType = String(
-          getRowValue(row, ["Machine Type", "Machine", "Machinery", "machineType"]) || "Single Needle Lockstitch"
-        ).trim();
-
-        // SMV in SECONDS
-        const rawSec = getRowValue(row, [
-          "SMV (sec)", "SMV (Sec)", "SMV (secs)", "SMV (Seconds)", 
-          "SMV", "Standard SMV (sec)", "Standard SMV", "Cycle Time (sec)", "SAM (sec)"
-        ]);
-        const parsedSec = rawSec !== undefined ? parseFloat(String(rawSec).replace(/[^0-9.]/g, "")) : 30;
-        const validSec = !isNaN(parsedSec) && parsedSec > 0 ? parsedSec : 30;
-        const smvMinutes = validSec / 60;
-
-        // Skill Rating Required: factory 4-level scale (1 in training … 4 expert); blank = 3
-        const rawSkill = parseInt(getRowValue(row, [
-          "Skill Rating Required", "Skill Rating", "Skill Level", "Skill Required", "Rating"
-        ]) || "3", 10);
-        const skillRatingRequired = clampRating(isNaN(rawSkill) ? DEFAULT_REQUIRED_RATING : rawSkill);
-
-        // Parallelizable
-        const rawParallel = getRowValue(row, ["Parallelizable", "Is Parallelizable", "Parallel"]);
-        const isParallelizable = normalizeBoolean(rawParallel, true);
-
-        // Split Allowed & Split Type
-        const rawSplit = getRowValue(row, ["Split Allowed", "Can Split", "Allow Split"]);
-        const splitAllowed = normalizeBoolean(rawSplit, false);
-
-        const rawSplitType = String(getRowValue(row, ["Split Type", "Split Method"]) || "NONE").trim().toUpperCase();
-        const splitType = ["NONE", "RATIO", "EQUAL", "BATCH"].includes(rawSplitType) ? rawSplitType : (splitAllowed ? "RATIO" : "NONE");
-
-        // WIP Threshold
-        const rawWip = parseInt(getRowValue(row, ["WIP Threshold", "WIP Threshold (pcs)", "WIP Buffer", "Buffer"]) || "20", 10);
-        const wipThreshold = !isNaN(rawWip) && rawWip >= 0 ? rawWip : 20;
-
-        // Notes
-        const notes = String(getRowValue(row, ["Notes", "Remarks", "Quality Points", "Comments"]) || "").trim();
-
-        // Resolve or Auto-Create Master Operation
-        let matchedOp = localOps.find(
-          o => (opCode && o.operationCode?.toUpperCase() === opCode.toUpperCase()) ||
-               (opName && o.name?.toLowerCase() === opName.toLowerCase())
-        );
-
-        if (!matchedOp) {
-          try {
-            const newOpPayload = {
-              operationCode: opCode || `OP-${Date.now().toString().slice(-4)}-${sequence}`,
-              name: opName || `Operation ${opCode || sequence}`,
-              description: notes || `Auto-created from bulletin import (${bulletinCode})`,
-              sequence: sequence,
-              active: true,
-              standardSmv: smvMinutes,
-              machineType: machineType,
-              skillLevelRequired: skillRatingRequired,
-            };
-            matchedOp = await operationsApi.createOperation(newOpPayload);
-            localOps.push(matchedOp);
-            newOperationsCreated += 1;
-          } catch (opCreateErr) {
-            console.warn(`Failed to auto-create operation for '${opCode || opName}':`, opCreateErr);
-            matchedOp = localOps[0];
-          }
-        }
-
-        if (!matchedOp || !matchedOp.id) {
-          errors.push(`Row ${rIdx + 1}: Could not find or create operation for '${opName || opCode}' in bulletin '${bulletinCode}'.`);
-          continue;
-        }
-
-        linesPayload.push({
-          sequence,
-          operationId: matchedOp.id,
-          smv: smvMinutes,
-          machineType,
-          skillRatingRequired,
-          section: "MAIN_ASSEMBLY",
-          predecessorIds: "",
-          isParallelizable,
-          splitAllowed,
-          splitType,
-          stitchType: "",
-          seamType: "",
-          attachmentType: "",
-          wipThreshold,
-          notes,
-        });
-
-        totalLinesProcessed += 1;
-      }
-
-      if (linesPayload.length === 0) {
-        errors.push(`Bulletin '${bulletinCode}' has no valid operation lines. Skipped.`);
+      // SMV in seconds: must be a positive number (no silent stripping of "-" or letters)
+      const rawSec = getRowValue(row, ["SMV (sec)", "SMV (Sec)", "SMV (secs)", "SMV (Seconds)", "SMV", "Standard SMV (sec)", "Standard SMV", "Cycle Time (sec)", "SAM (sec)"]);
+      const secText = rawSec === undefined || rawSec === null ? "" : String(rawSec).trim();
+      const sec = Number(secText);
+      if (secText === "" || !Number.isFinite(sec) || sec <= 0) {
+        errors.push(`${rowLabel} (${opCode || opName}): SMV '${secText || "blank"}' must be a positive number of seconds.`);
         continue;
       }
 
-      // Check if this bulletin already exists
-      const existing = existingBulletins.find(
-        b => b.bulletinCode?.toUpperCase() === bulletinCode.toUpperCase()
-      );
-
-      const bulletinPayload: CreateBulletinDTO = {
-        bulletinCode,
-        name: bulletinName,
-        description,
-        version,
-        revisionNumber,
-        status,
-        effectiveFrom,
-        effectiveTo,
-        styleIds,
-        lines: linesPayload,
-      };
-
-      if (existing && existing.id) {
-        await bulletinsApi.updateBulletin(existing.id, bulletinPayload);
-        bulletinsUpdated += 1;
-      } else {
-        await bulletinsApi.createBulletin(bulletinPayload);
-        bulletinsCreated += 1;
+      // Skill rating: blank = 3; otherwise a whole number 1–4 (it used to be clamped silently, e.g. 9 → 4)
+      const skillText = String(getRowValue(row, ["Skill Rating Required", "Skill Rating", "Skill Level", "Skill Required", "Rating"]) ?? "").trim();
+      const skillNum = skillText === "" ? DEFAULT_REQUIRED_RATING : Number(skillText);
+      if (!Number.isInteger(skillNum) || skillNum < 1 || skillNum > 4) {
+        errors.push(`${rowLabel} (${opCode || opName}): skill rating '${skillText}' must be 1, 2, 3 or 4.`);
+        continue;
       }
 
+      // Operation must exist: by code when a code is given (never matched by name then), otherwise by a unique name
+      let matchedOp: Operation | undefined;
+      if (opCode) {
+        matchedOp = findByCode(opCode);
+        if (!matchedOp) errors.push(`${rowLabel}: operation code '${opCode}' doesn't exist. Add it in the Operations Library first.`);
+      } else {
+        const byName = findByName(opName);
+        if (byName.length === 1) matchedOp = byName[0];
+        else errors.push(`${rowLabel}: operation '${opName}' ${byName.length === 0 ? "doesn't exist" : "matches several operations; give its Operation Code"}.`);
+      }
+      if (!matchedOp?.id) continue;
+
+      const isParallelizable = normalizeBoolean(getRowValue(row, ["Parallelizable", "Is Parallelizable", "Parallel"]), true);
+      const splitAllowed = normalizeBoolean(getRowValue(row, ["Split Allowed", "Can Split", "Allow Split"]), false);
+      const rawSplitType = String(getRowValue(row, ["Split Type", "Split Method"]) || "NONE").trim().toUpperCase();
+      const splitType = ["NONE", "RATIO", "EQUAL", "BATCH"].includes(rawSplitType) ? rawSplitType : (splitAllowed ? "RATIO" : "NONE");
+      const rawWip = parseInt(getRowValue(row, ["WIP Threshold", "WIP Threshold (pcs)", "WIP Buffer", "Buffer"]) || "20", 10);
+      const wipThreshold = !isNaN(rawWip) && rawWip >= 0 ? rawWip : 20;
+      const notes = String(getRowValue(row, ["Notes", "Remarks", "Quality Points", "Comments"]) || "").trim();
+
+      linesPayload.push({
+        sequence, operationId: matchedOp.id, smv: sec / 60, machineType, skillRatingRequired: clampRating(skillNum),
+        section: "MAIN_ASSEMBLY", predecessorIds: "", isParallelizable, splitAllowed, splitType,
+        stitchType: "", seamType: "", attachmentType: "", wipThreshold, notes,
+      });
+    }
+
+    if (linesPayload.length === 0) {
+      errors.push(`Bulletin '${bulletinCode}' has no valid operation lines.`);
+      continue;
+    }
+    planned.push({
+      code: bulletinCode,
+      existingId: existing?.id,
+      payload: { bulletinCode, name: bulletinName, description, version, revisionNumber, status, effectiveFrom, effectiveTo, styleIds, lines: linesPayload },
+    });
+  }
+
+  // Any problem → nothing is imported (all-or-nothing, like the Orders import)
+  if (errors.length > 0) {
+    return { success: false, bulletinsCreated: 0, bulletinsUpdated: 0, totalLinesProcessed: 0, newOperationsCreated: 0, newStylesCreated: 0,
+      errors: [`Nothing was imported. Fix these ${errors.length} problem${errors.length === 1 ? "" : "s"} and import the file again:`, ...errors] };
+  }
+
+  // Phase 2 — write. A server-side refusal is reported; success only when every bulletin was saved.
+  for (const b of planned) {
+    try {
+      if (b.existingId) { await bulletinsApi.updateBulletin(b.existingId, b.payload); bulletinsUpdated += 1; }
+      else { await bulletinsApi.createBulletin(b.payload); bulletinsCreated += 1; }
+      totalLinesProcessed += b.payload.lines.length;
     } catch (bulletinErr: any) {
-      console.error(`Failed to process bulletin group '${groupKey}':`, bulletinErr);
-      errors.push(
-        `Failed to import '${groupKey}': ${bulletinErr?.response?.data?.message || bulletinErr?.message || String(bulletinErr)}`
-      );
+      errors.push(`Bulletin '${b.code}' was not saved: ${bulletinErr?.response?.data?.message || bulletinErr?.message || String(bulletinErr)}`);
     }
   }
 
   notifyMasterDataUpdated("bulletin");
-  if (newOperationsCreated > 0) notifyMasterDataUpdated("operation");
-  if (newStylesCreated > 0) notifyMasterDataUpdated("style");
 
   return {
-    success: (bulletinsCreated + bulletinsUpdated) > 0,
+    success: errors.length === 0 && (bulletinsCreated + bulletinsUpdated) > 0,
     bulletinsCreated,
     bulletinsUpdated,
     totalLinesProcessed,
@@ -697,7 +616,7 @@ export async function parseLinesForBulletinForm(
 ): Promise<{ lines: BulletinLine[]; newOpsCount: number; errors: string[] }> {
   const errors: string[] = [];
   const lines: BulletinLine[] = [];
-  let newOpsCount = 0;
+  const newOpsCount = 0; // operations are never created by an import any more
   const localOps = [...existingOperations];
 
   const rawRows = await readFromExcel<Record<string, any>>(file);
@@ -717,12 +636,21 @@ export async function parseLinesForBulletinForm(
     ).trim();
 
     const rawSec = getRowValue(row, ["SMV (sec)", "SMV (Sec)", "SMV", "Standard SMV (sec)", "Cycle Time (sec)"]);
-    const parsedSec = rawSec !== undefined ? parseFloat(String(rawSec).replace(/[^0-9.]/g, "")) : 30;
-    const validSec = !isNaN(parsedSec) && parsedSec > 0 ? parsedSec : 30;
-    const smvMinutes = validSec / 60;
+    const secText = rawSec === undefined || rawSec === null ? "" : String(rawSec).trim();
+    const sec = Number(secText);
+    if (secText === "" || !Number.isFinite(sec) || sec <= 0) {
+      errors.push(`Row ${idx + 1} (${opCode || opName}): SMV '${secText || "blank"}' must be a positive number of seconds.`);
+      continue;
+    }
+    const smvMinutes = sec / 60;
 
-    const rawSkill = parseInt(getRowValue(row, ["Skill Rating Required", "Skill Rating", "Skill Level"]) || "3", 10);
-    const skillRatingRequired = clampRating(isNaN(rawSkill) ? DEFAULT_REQUIRED_RATING : rawSkill);
+    const skillText = String(getRowValue(row, ["Skill Rating Required", "Skill Rating", "Skill Level"]) ?? "").trim();
+    const skillNum = skillText === "" ? DEFAULT_REQUIRED_RATING : Number(skillText);
+    if (!Number.isInteger(skillNum) || skillNum < 1 || skillNum > 4) {
+      errors.push(`Row ${idx + 1} (${opCode || opName}): skill rating '${skillText}' must be 1, 2, 3 or 4.`);
+      continue;
+    }
+    const skillRatingRequired = clampRating(skillNum);
 
     const isParallelizable = normalizeBoolean(getRowValue(row, ["Parallelizable", "Is Parallelizable"]), true);
     const splitAllowed = normalizeBoolean(getRowValue(row, ["Split Allowed", "Can Split"]), false);
@@ -733,32 +661,15 @@ export async function parseLinesForBulletinForm(
     const wipThreshold = !isNaN(rawWip) && rawWip >= 0 ? rawWip : 20;
     const notes = String(getRowValue(row, ["Notes", "Remarks"]) || "").trim();
 
-    let matchedOp = localOps.find(
-      o => (opCode && o.operationCode?.toUpperCase() === opCode.toUpperCase()) ||
-           (opName && o.name?.toLowerCase() === opName.toLowerCase())
-    );
+    // Existing operation only: by code when a code is given, otherwise by a unique name (never auto-created, and
+    // never "the first operation" as a fallback)
+    const byName = opName ? localOps.filter(o => o.name?.toLowerCase() === opName.toLowerCase()) : [];
+    const matchedOp = opCode
+      ? localOps.find(o => o.operationCode?.toUpperCase() === opCode.toUpperCase())
+      : (byName.length === 1 ? byName[0] : undefined);
 
     if (!matchedOp) {
-      try {
-        matchedOp = await operationsApi.createOperation({
-          operationCode: opCode || `OP-${Date.now().toString().slice(-4)}-${sequence}`,
-          name: opName || `Operation ${opCode || sequence}`,
-          description: notes || "Auto-created during bulletin line import",
-          sequence,
-          active: true,
-          standardSmv: smvMinutes,
-          machineType,
-          skillLevelRequired: skillRatingRequired,
-        });
-        localOps.push(matchedOp);
-        newOpsCount += 1;
-      } catch (e) {
-        matchedOp = localOps[0];
-      }
-    }
-
-    if (!matchedOp) {
-      errors.push(`Row ${idx + 1}: Operation '${opCode || opName}' could not be matched.`);
+      errors.push(`Row ${idx + 1}: operation '${opCode || opName}' ${!opCode && byName.length > 1 ? "matches several operations; give its Operation Code" : "doesn't exist. Add it in the Operations Library first"}.`);
       continue;
     }
 

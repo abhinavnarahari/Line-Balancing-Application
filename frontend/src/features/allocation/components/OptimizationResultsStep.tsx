@@ -194,14 +194,14 @@ export function OptimizationResultsStep({
                 className="flex items-center gap-1.5 px-4 h-10 rounded-xl bg-[#9C5B3C] hover:bg-[#7A452D] text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>Apply to Floor Lines</span>
+                <span>Mark as Applied</span>
               </button>
             )}
 
             {response.status === "APPLIED" && (
               <span className="px-3.5 h-10 rounded-xl bg-[#F3F5F2] border border-[#d4decb] text-[#2E6F40] text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs">
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Active on Shopfloor</span>
+                <span>Marked as Applied</span>
               </span>
             )}
           </div>

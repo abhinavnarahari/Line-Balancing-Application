@@ -82,14 +82,14 @@ export function Layout() {
           <div className="flex items-center gap-3 shrink-0">
             {/* Quick Actions Group */}
             <div className="flex items-center gap-2">
-              {/* SewNexa AI Header Button */}
+              {/* Made2Balance AI Header Button */}
               <button
                 onClick={() => setIsChatOpen((prev) => !prev)}
                 className="flex items-center gap-1.5 h-9 px-3.5 bg-[#FAF7F2] hover:bg-[#F3EFE9] border border-[#E8E2D9] hover:border-[#9C5B3C] rounded-xl text-xs font-bold text-[#9C5B3C] transition-all shadow-2xs cursor-pointer group"
-                title="Open SewNexa AI"
+                title="Open Made2Balance AI"
               >
                 <Sparkles className="h-3.5 w-3.5 text-[#9C5B3C] group-hover:rotate-12 transition-transform" />
-                <span className="whitespace-nowrap">SewNexa AI</span>
+                <span className="whitespace-nowrap">Made2Balance AI</span>
               </button>
 
               {/* Today's Immediate Actions (hidden for Production Manager) */}

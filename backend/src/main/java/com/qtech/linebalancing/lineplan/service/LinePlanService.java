@@ -55,6 +55,30 @@ public class LinePlanService {
                 .orElse(null);
     }
 
+    /** One person can't work two lines: refuse operators who are on ANOTHER order's released plan. */
+    private void assertOperatorsNotOnOtherReleasedPlans(LinePlanRequest request, Long orderId) {
+        if (request.getAssignments() == null) return;
+        java.util.Set<Long> wanted = request.getAssignments().stream()
+                .map(LinePlanRequest.LinePlanAssignmentRequest::getOperatorId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        if (wanted.isEmpty()) return;
+        java.util.List<String> clashes = new java.util.ArrayList<>();
+        for (LinePlan other : linePlanRepository.findAll()) {
+            if (!"active".equals(other.getStatus()) || other.getOrder() == null || other.getOrder().getId().equals(orderId)) continue;
+            for (LinePlanAssignment a : other.getAssignments()) {
+                if (a.getOperator() != null && wanted.contains(a.getOperator().getId())) {
+                    clashes.add(a.getOperator().getName() + " (" + a.getOperator().getEmployeeId() + ") is on "
+                            + (other.getLine() != null ? other.getLine().getLineCode() : "another line") + "'s released plan");
+                }
+            }
+        }
+        if (!clashes.isEmpty()) {
+            throw new com.qtech.linebalancing.common.exception.BusinessRuleException(
+                    "Operators can't work two lines: " + String.join("; ", clashes.stream().distinct().limit(5).toList())
+                            + (clashes.size() > 5 ? "; …" : "") + ".");
+        }
+    }
+
     @Transactional
     public LinePlanResponse savePlan(LinePlanRequest request) {
         Order order = orderRepository.findById(request.getOrderId())
@@ -89,6 +113,8 @@ public class LinePlanService {
             plan.setStatus("draft");
         }
         
+        assertOperatorsNotOnOtherReleasedPlans(request, order.getId());
+
         // Clear existing assignments to replace with new ones
         plan.getAssignments().clear();
 

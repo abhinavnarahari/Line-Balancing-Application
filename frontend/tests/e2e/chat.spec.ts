@@ -5,15 +5,15 @@ test.beforeEach(async ({ page }) => {
   await signIn(page, ADMIN);
 });
 
-test("SewNexa AI answers from application data and cites its source", async ({ page }) => {
+test("Made2Balance AI answers from application data and cites its source", async ({ page }) => {
   const operators = (await api(page, "/operators")).body.data as unknown[];
 
   await page.goto("/");
-  await page.getByTitle("Open SewNexa AI").click();
+  await page.getByTitle("Open Made2Balance AI").click();
   // starter questions are loaded from the backend
   await expect(page.getByRole("tablist", { name: "Question categories" })).toBeVisible();
 
-  const input = page.getByPlaceholder(/Ask SewNexa/);
+  const input = page.getByPlaceholder(/Ask Made2Balance/);
   await input.fill("How many operators are there?");
   await input.press("Enter");
   const answer = page.getByText(/Source: /).last();

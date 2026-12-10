@@ -51,7 +51,7 @@ export function ChangePasswordModal({ isOpen, onClose }: { isOpen: boolean; onCl
     <Modal isOpen={isOpen} onClose={close} title="Change Password" maxWidth="max-w-md">
       {done ? (
         <div className="space-y-4">
-          <p className="text-xs text-[#5C4D3E]">Your password has been changed.</p>
+          <p className="text-xs text-[#5C4D3E]">Your password has been changed. Any other browsers or devices signed in to your account have been signed out.</p>
           <div className="flex justify-end">
             <Button size="sm" onClick={close}>Close</Button>
           </div>

@@ -14,6 +14,8 @@ export function TodayImmediateActionsNavButton() {
   const [shifts, setShifts] = useState<any[]>([]);
   const [assignments, setAssignments] = useState<ShiftAssignment[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
+  // True when the last refresh could not load everything: the count is then unknown, never "Clear"
+  const [loadFailedNow, setLoadFailedNow] = useState(false);
 
   // Clock ticker
   useEffect(() => {
@@ -35,6 +37,7 @@ export function TodayImmediateActionsNavButton() {
       if (shiftsData.status === "fulfilled") setShifts(shiftsData.value || []);
       if (assignmentsData.status === "fulfilled") setAssignments(assignmentsData.value || []);
       if (attData.status === "fulfilled") setAttendanceRecords(attData.value || []);
+      setLoadFailedNow([opsData, shiftsData, assignmentsData, attData].some(r => r.status === "rejected"));
     } catch (err) {
       console.error("Failed to load nav immediate actions count:", err);
     }
@@ -133,7 +136,11 @@ export function TodayImmediateActionsNavButton() {
         Immediate Actions
       </span>
 
-      {hasCritical ? (
+      {loadFailedNow && !hasCritical ? (
+        <span className="inline-flex items-center px-1.5 py-0.2 rounded-md text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200" title="Could not load today's attendance data; the count is unknown">
+          ?
+        </span>
+      ) : hasCritical ? (
         <span className="inline-flex items-center px-1.5 py-0.2 rounded-md text-[10px] font-mono font-bold bg-rose-100 text-rose-800 border border-rose-200">
           {criticalCount}
         </span>

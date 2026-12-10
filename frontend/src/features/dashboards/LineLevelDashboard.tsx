@@ -56,6 +56,8 @@ export interface LineLevelDashboardProps {
   timesheetData?: OperatorTimesheet24h[];
   pieceLogs?: PieceProductionLog[];
   attendance?: AttendanceRecord[];
+  /** All production logs of the released plans' orders (cumulative "order quantity completed") */
+  orderLogs?: PieceProductionLog[];
   onRefresh?: () => void;
   loading?: boolean;
 }
@@ -70,6 +72,7 @@ export function LineLevelDashboard({
   timesheetData = [],
   pieceLogs = [],
   attendance = [],
+  orderLogs = [],
   onRefresh,
   loading = false,
 }: LineLevelDashboardProps) {
@@ -96,9 +99,10 @@ export function LineLevelDashboard({
       shifts,
       timesheetData,
       pieceLogs,
-      attendance
+      attendance,
+      orderLogs
     );
-  }, [lines, orders, bulletins, linePlans, operators, shifts, timesheetData, pieceLogs, attendance]);
+  }, [lines, orders, bulletins, linePlans, operators, shifts, timesheetData, pieceLogs, attendance, orderLogs]);
 
   // 2. Filter Lines by Dropdown, Status Tabs, and Search Query
   const displayedLines = useMemo(() => {
@@ -110,7 +114,8 @@ export function LineLevelDashboard({
       // Status tab filter
       if (statusFilter === "RUNNING" && l.status !== "Running") return false;
       if (statusFilter === "RAMPING" && l.status !== "Ramping Up") return false;
-      if (statusFilter === "NEEDS_ATTENTION" && l.status !== "Needs Attention" && l.vacantStationCount === 0) return false;
+      // Shared definition: "Needs Attention" = released plan with empty stations (unplanned lines are "No plan" only)
+      if (statusFilter === "NEEDS_ATTENTION" && l.status !== "Needs Attention") return false;
       if (statusFilter === "NO_PLAN" && l.status !== "No Plan") return false;
 
       // Search query
@@ -235,7 +240,7 @@ export function LineLevelDashboard({
         "Hourly Target (Pcs/hr)": l.targetHourlyOutput,
         "Actual Run Rate (Pcs/hr)": l.actualHourlyRunRate,
         "Planned Design Eff (%)": `${l.lineDesignEfficiency}%`,
-        "Actual Operating Eff (%)": `${l.actualOperatingEfficiency}%`,
+        "Actual Operating Eff (%)": l.efficiencyMeasured ? `${l.actualOperatingEfficiency}%` : "—",
         "Efficiency Gap (Δ %)": `${l.efficiencyVariance}%`,
         "Balance Delay (%)": `${l.balanceDelay}%`,
         "Pitch Time (sec)": l.pitchTimeSec,
@@ -288,7 +293,7 @@ export function LineLevelDashboard({
     () => ({
       ALL: calculatedLines.length,
       RUNNING: calculatedLines.filter((l) => l.status === "Running").length,
-      NEEDS_ATTENTION: calculatedLines.filter((l) => l.status === "Needs Attention" || l.vacantStationCount > 0).length,
+      NEEDS_ATTENTION: calculatedLines.filter((l) => l.status === "Needs Attention").length,
       RAMPING: calculatedLines.filter((l) => l.status === "Ramping Up").length,
       NO_PLAN: calculatedLines.filter((l) => l.status === "No Plan").length,
     }),
@@ -400,7 +405,7 @@ export function LineLevelDashboard({
             <>
               {aggregates.overallAttainmentPercent}% of target ·{" "}
               {aggregates.totalActualRejectOutput > 0
-                ? `${aggregates.totalActualRejectOutput} rejects (${aggregates.overallDefectRate}%)`
+                ? `${aggregates.totalActualRejectOutput} rejects · reject rate ${aggregates.overallDefectRate}%`
                 : "no rejects"}
             </>
           }
@@ -419,11 +424,13 @@ export function LineLevelDashboard({
         />
         <KpiCard
           label="Operating vs design efficiency"
-          value={`${aggregates.avgActualEfficiency}%`}
+          value={aggregates.actualEfficiencyMeasured ? `${aggregates.avgActualEfficiency}%` : "—"}
           unit={`/ ${aggregates.avgDesignEfficiency}% design`}
-          tone={gapTone(aggregates.overallEfficiencyGap)}
-          progress={aggregates.avgActualEfficiency}
-          caption={<>{signed(aggregates.overallEfficiencyGap)} pts vs design target</>}
+          tone={aggregates.actualEfficiencyMeasured ? gapTone(aggregates.overallEfficiencyGap) : "neutral"}
+          progress={aggregates.actualEfficiencyMeasured ? aggregates.avgActualEfficiency : undefined}
+          caption={aggregates.actualEfficiencyMeasured
+            ? <>{signed(aggregates.overallEfficiencyGap)} pts vs design target</>
+            : "No production logged today"}
         />
         <KpiCard
           label="Line health"
@@ -560,7 +567,7 @@ export function LineLevelDashboard({
                         meter={<Meter value={line.targetAttainmentPercent} />}
                         rows={[
                           { label: "Variance", value: `${signed(line.outputVariance)} pcs` },
-                          { label: "Rejects", value: `${line.dailyActualRejectOutput} (${line.defectRatePercent}%)` },
+                          { label: "Rejects", value: `${line.dailyActualRejectOutput} · rate ${line.defectRatePercent}%` },
                           { label: "Hourly rate", value: `${line.actualHourlyRunRate} / ${line.targetHourlyOutput} pcs/hr` },
                         ]}
                       />
@@ -569,15 +576,17 @@ export function LineLevelDashboard({
                         pill={
                           noPlan ? (
                             <StatusPill tone="neutral">Not planned</StatusPill>
+                          ) : !line.efficiencyMeasured ? (
+                            <StatusPill tone="neutral">No output yet</StatusPill>
                           ) : (
                             <StatusPill tone={gapTone(line.efficiencyVariance)}>
                               {signed(line.efficiencyVariance)} pts vs design
                             </StatusPill>
                           )
                         }
-                        value={`${line.actualOperatingEfficiency}%`}
+                        value={line.efficiencyMeasured ? `${line.actualOperatingEfficiency}%` : "—"}
                         unit={`/ ${line.lineDesignEfficiency}% design`}
-                        meter={<TargetMeter value={line.actualOperatingEfficiency} target={line.lineDesignEfficiency} />}
+                        meter={<TargetMeter value={line.efficiencyMeasured ? line.actualOperatingEfficiency : 0} target={line.lineDesignEfficiency} />}
                         rows={[
                           { label: "Balance delay", value: `${line.balanceDelay}%` },
                           { label: "Pitch time", value: `${line.pitchTimeSec} s (${line.pitchTime.toFixed(2)} min)` },

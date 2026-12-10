@@ -11,6 +11,7 @@ import type { Operator } from "../operators/api";
 import { INDEPENDENT_RATING } from "../skill-matrix/skillScale";
 import type { SkillAssessment } from "../skill-matrix/api";
 import type { Operation } from "../operations/api";
+import { pickBulletinForStyle } from "../bulletins/bulletinChoice";
 
 export interface ForwardPlanSkillDemand {
   machineClass: string;
@@ -109,12 +110,8 @@ export function computeForwardSkillGapAnalysis(
   const machineDemandMap: Record<string, { count: number; styles: Set<string> }> = {};
 
   activeForwardOrders.forEach((order) => {
-    // Find matching bulletin for style
-    const matchingBulletin = bulletins.find((b) =>
-      (b.styles || []).some((s) => String(s.id) === String(order.styleId)) ||
-      b.bulletinCode?.toLowerCase().includes("polo") ||
-      b.bulletinCode?.toLowerCase().includes("shirt")
-    ) || bulletins[0];
+    // The order's own style bulletin (shared rule); an order whose style has no bulletin adds no machine demand
+    const matchingBulletin = pickBulletinForStyle(bulletins, { styleId: order.styleId, styleNo: order.styleNo });
 
     const styleName = order.styleNo || `Style #${order.styleId} (${order.buyer || "Export"})`;
 

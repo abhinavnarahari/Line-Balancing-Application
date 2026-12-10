@@ -253,7 +253,7 @@ export function OperatorDetailPage() {
       await loadData(); // Reload to reflect changes
     } catch (err) {
       console.error("Failed to update profile", err);
-      alert("Failed to update profile.");
+      alert(getErrorMessage(err, "Failed to update profile."));
     } finally {
       setSaving(false);
     }
@@ -262,6 +262,17 @@ export function OperatorDetailPage() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || !e.target.files[0] || !operator) return;
     const file = e.target.files[0];
+    const ext = file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : "";
+    if (!["pdf", "jpg", "jpeg", "png", "doc", "docx"].includes(ext)) {
+      alert("Only PDF, JPG, PNG, DOC and DOCX files can be attached.");
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      alert(`"${file.name}" is ${(file.size / 1024 / 1024).toFixed(1)} MB. The maximum size is 10 MB.`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     setUploading(true);
     try {
       await operatorsApi.uploadAttachment(operator.id, file);
@@ -415,7 +426,7 @@ export function OperatorDetailPage() {
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
-                <input type="file" ref={fileInputRef} className="hidden" onChange={handleFileUpload} />
+                <input type="file" ref={fileInputRef} className="hidden" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" onChange={handleFileUpload} />
               </div>
               {attachments.length === 0 && !uploading ? (
                 <button
@@ -903,7 +914,7 @@ export function OperatorDetailPage() {
                         await loadData();
                       } catch (err) {
                         console.error("Failed to submit tests:", err);
-                        alert("Failed to submit tests. Please try again.");
+                        alert(getErrorMessage(err, "Failed to submit tests. Please try again."));
                       }
                     };
 
@@ -923,7 +934,7 @@ export function OperatorDetailPage() {
                         await loadData();
                       } catch (err) {
                         console.error("Failed to submit all drafts:", err);
-                        alert("Failed to submit all drafts. Please try again.");
+                        alert(getErrorMessage(err, "Failed to submit all drafts. Please try again."));
                       }
                     };
 
@@ -936,7 +947,7 @@ export function OperatorDetailPage() {
                         await loadData();
                       } catch (err) {
                         console.error("Failed to delete tests:", err);
-                        alert("Failed to delete tests. Please try again.");
+                        alert(getErrorMessage(err, "Failed to delete tests. Please try again."));
                       }
                     };
 

@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 import java.util.*;
 
 /**
- * How-to guidance about the SewNexa application (curated, matches the real screens and routes), greetings,
+ * How-to guidance about the Made2Balance application (curated, matches the real screens and routes), greetings,
  * out-of-scope refusals and clarification prompts.
  */
 @Component
@@ -85,7 +85,7 @@ public class HelpSkill implements Skill {
             case HOW_TO -> howTo(q);
             case GREETING -> greeting();
             case OUT_OF_SCOPE -> Answer.notAvailable(
-                    "I can only help with **SewNexa** — your factory's data (operators, skills, attendance, orders, operation bulletins, "
+                    "I can only help with **Made2Balance** — your factory's data (operators, skills, attendance, orders, operation bulletins, "
                             + "lines, machines, production) and how to use the application. I can't answer general questions.",
                     examples());
             default -> notUnderstood(q);
@@ -109,12 +109,12 @@ public class HelpSkill implements Skill {
                     + "production logging, dashboards and Excel import/export. What would you like to do?",
                     List.of("How do I balance a line?", "How do I add an operator?", "How do I create a bulletin revision?"));
         }
-        return Answer.of(best.answer(), List.of("SewNexa user guide"), List.of("How do I balance a line?", "How do I record production?"));
+        return Answer.of(best.answer(), List.of("Made2Balance user guide"), List.of("How do I balance a line?", "How do I record production?"));
     }
 
     private Answer greeting() {
         return Answer.of("""
-                Hi! I'm **SewNexa AI**. I answer from your factory's live SewNexa data only, for example:
+                Hi! I'm **Made2Balance AI**. I answer from your factory's live Made2Balance data only, for example:
                 - **Workforce:** headcounts, operator profiles, best operators for an operation, attendance
                 - **Engineering:** operation SMVs, operation bulletins, line-balancing and manpower calculations, capacity plans
                 - **Orders & production:** order progress and delivery, daily output, rejects and efficiency, alerts
@@ -134,11 +134,11 @@ public class HelpSkill implements Skill {
             List<String> close = catalog.suggest(type, q.unresolved().text(), 3).stream().map(r -> r.display()).toList();
             String label = type.label();
             String article = "aeiou".indexOf(label.charAt(0)) >= 0 ? "an " : "a ";
-            return Answer.notAvailable("I couldn't find " + article + label + " called \"" + titleCase(q.unresolved().text()) + "\" in SewNexa."
+            return Answer.notAvailable("I couldn't find " + article + label + " called \"" + titleCase(q.unresolved().text()) + "\" in Made2Balance."
                             + (close.isEmpty() ? "" : " Closest matches: " + String.join(", ", close) + "."),
                     close.stream().map(c -> "Show " + type.label() + " " + c).toList());
         }
-        return Answer.notAvailable("I'm not sure what you're asking. I can answer questions about SewNexa data — try one of these, "
+        return Answer.notAvailable("I'm not sure what you're asking. I can answer questions about Made2Balance data — try one of these, "
                 + "or ask \"what can you do?\".", examples());
     }
 

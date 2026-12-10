@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { getErrorMessage } from "../../lib/api";
 import { 
   Network, 
   Plus, 
@@ -173,7 +174,7 @@ export function OperationAffinityModal({
       if (onUpdated) onUpdated();
     } catch (err) {
       console.error("Failed to delete affinity:", err);
-      setError("Failed to delete affinity mapping.");
+      setError(getErrorMessage(err, "Failed to delete affinity mapping."));
     }
   };
 

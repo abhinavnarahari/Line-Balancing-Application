@@ -1,4 +1,5 @@
 import { useState, useEffect, Fragment } from "react";
+import { getErrorMessage } from "../../lib/api";
 import {
   Layers,
   Users,
@@ -281,6 +282,7 @@ export function OperatorAllocationPage() {
       loadPastRuns();
     } catch (err) {
       console.error("Approval/Apply failed:", err);
+      alert(getErrorMessage(err, "Could not save. Please try again."));
     }
   };
 

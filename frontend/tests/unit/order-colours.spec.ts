@@ -26,3 +26,12 @@ test("the grid is checked against the order type", () => {
   expect(checkColourRows("SINGLE_COLOR", [r("", { "1": "10" })])).toEqual(["Colour 1 has quantities but no colour name."]);
   expect(checkColourRows("SINGLE_COLOR", [r("Navy", {})])).toContain("Enter a quantity for at least one size.");
 });
+
+test("quantity cells that aren't whole numbers, or are too large, stop the save", async () => {
+  const { isBadQty } = await import("../../src/features/orders/orderColours");
+  expect(["", "0", "15", "1000000"].map(isBadQty)).toEqual([false, false, false, false]);
+  expect(["1.5", "-5", "2-0.0a0", "1000001"].map(isBadQty)).toEqual([true, true, true, true]);
+  const row = { id: "a", color: "Navy", qty: { "1": "10", "2": "1.5" } };
+  expect(checkColourRows("SINGLE_COLOR", [row])[0]).toContain("whole numbers");
+  expect(grandTotal([row])).toBe(10);
+});

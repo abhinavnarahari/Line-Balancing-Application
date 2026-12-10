@@ -44,7 +44,7 @@ public class MachineService {
 
     @Transactional
     public MachineResponse create(MachineRequest request) {
-        if (machineRepository.existsByMachineCode(request.getMachineCode())) {
+        if (machineRepository.existsByMachineCodeIgnoreCase(request.getMachineCode().trim())) {
             throw new BusinessRuleException("Machine with code '" + request.getMachineCode() + "' already exists");
         }
 
@@ -73,7 +73,7 @@ public class MachineService {
     public MachineResponse update(Long id, MachineRequest request) {
         Machine machine = findEntityById(id);
 
-        if (machineRepository.existsByMachineCodeAndIdNot(request.getMachineCode(), id)) {
+        if (machineRepository.existsByMachineCodeIgnoreCaseAndIdNot(request.getMachineCode().trim(), id)) {
             throw new BusinessRuleException("Machine with code '" + request.getMachineCode() + "' already exists");
         }
 

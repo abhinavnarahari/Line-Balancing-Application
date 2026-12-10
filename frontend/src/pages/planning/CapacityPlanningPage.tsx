@@ -26,6 +26,7 @@ import { ordersApi, type Order } from "../../features/orders/api";
 import { bulletinsApi, type OperationBulletin } from "../../features/bulletins/api";
 import { shiftsApi, type Shift } from "../../features/shifts/api";
 import { useMasterDataSubscription } from "../../utils/masterDataEvents";
+import { isPlannableBulletin, pickBulletinForStyle } from "../../features/bulletins/bulletinChoice";
 
 export function CapacityPlanningPage() {
   const navigate = useNavigate();
@@ -140,6 +141,8 @@ export function CapacityPlanningPage() {
       targetDate,
       deliveryDateObj,
       workingDaysCount: Math.max(1, workingDaysCount),
+      // The planned completion date has already passed: the figures below assume everything is made in 1 day
+      isOverdue: targetDate < now,
       plannedCompletionFormatted,
       deliveryFormatted,
       hasExplicitPlannedDate: Boolean((currentOrder as any).plannedCompletionDate),
@@ -166,15 +169,9 @@ export function CapacityPlanningPage() {
       if ((currentOrder as any).shiftId) setSelectedShiftId(String((currentOrder as any).shiftId));
       else if (shifts.length > 0 && !selectedShiftId) setSelectedShiftId(String(shifts[0].id));
 
-      // Match bulletin by style
-      const matchedBul = bulletins.find(b => 
-        (b.styles || []).some(s => String(s.id) === String(currentOrder.styleId))
-      );
-      if (matchedBul) {
-        setSelectedBulletinId(String(matchedBul.id));
-      } else if (bulletins.length > 0 && !selectedBulletinId) {
-        setSelectedBulletinId(String(bulletins[0].id));
-      }
+      // The order's style bulletin (published first, never archived or another style's); none → leave empty
+      const matchedBul = pickBulletinForStyle(bulletins, { styleId: currentOrder.styleId, styleNo: currentOrder.styleNo });
+      setSelectedBulletinId(matchedBul ? String(matchedBul.id) : "");
     }
   }, [currentOrder, orderScheduleDates, bulletins, shifts]);
 
@@ -308,6 +305,7 @@ export function CapacityPlanningPage() {
         orderQuantity: orderQuantity,
         availableDays: availableDays,
         targetHourlyOutput: calculations.targetHourlyOutput,
+        targetShiftOutput: calculations.targetShiftOutput,
         plannedEfficiency: plannedEfficiency,
         totalSmvMinutes: calculations.totalSmvMinutes,
       };
@@ -371,7 +369,7 @@ export function CapacityPlanningPage() {
     <div className="space-y-6 w-full p-4 sm:p-6 lg:p-8 font-sans bg-[#F6F1E8] min-h-screen">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-20 right-8 z-50 bg-[#221912] text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-top-4 duration-200">
+        <div className="fixed top-20 right-8 z-[10001] bg-[#221912] text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-top-4 duration-200">
           <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
           <span className="text-xs font-bold">{toastMessage}</span>
         </div>
@@ -467,7 +465,7 @@ export function CapacityPlanningPage() {
                 options={orders.map(o => ({
                   value: String(o.id),
                   label: o.orderNo,
-                  sublabel: o.buyer || "Buyer",
+                  sublabel: o.buyer || "No buyer",
                   badge: `${((o as any).totalQuantity || (o as any).quantity || 1000).toLocaleString()} pcs`
                 }))}
                 size="md"
@@ -480,17 +478,22 @@ export function CapacityPlanningPage() {
               <CustomSelect
                 value={selectedBulletinId}
                 onChange={val => setSelectedBulletinId(val)}
-                options={bulletins.map(b => {
+                options={bulletins.filter(isPlannableBulletin).map(b => {
                   const smv = b.totalSmv || (b.lines ? b.lines.reduce((a, l) => a + (Number(l.smv) || 0), 0) : 0);
                   return {
                     value: String(b.id),
                     label: b.bulletinCode,
-                    sublabel: b.name,
+                    sublabel: `${b.name} · ${b.status}`,
                     badge: `SMV: ${(smv * 60).toFixed(0)}s (${b.lines?.length || 0} ops)`
                   };
                 })}
                 size="md"
               />
+              {currentOrder && !currentBulletin && (
+                <p role="alert" className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  No operation bulletin for style {currentOrder.styleNo || ""}. Create one in Operation Bulletins (or pick one above); until then the figures use a default SMV.
+                </p>
+              )}
             </div>
 
             {/* Shift & Available Time */}
@@ -618,7 +621,7 @@ export function CapacityPlanningPage() {
                   min="1"
                   max="1000"
                   value={directHourlyTarget}
-                  onChange={(e) => setDirectHourlyTarget(parseInt(e.target.value, 10) || 1)}
+                  onChange={(e) => setDirectHourlyTarget(Math.min(1000, Math.max(1, parseInt(e.target.value, 10) || 1)))}
                   className="w-full px-3 py-2 bg-[#F6F1E8] border border-[#E6DDCE] rounded-xl font-mono font-bold text-[#221912]"
                 />
               </div>
@@ -674,9 +677,15 @@ export function CapacityPlanningPage() {
                 </span>
                 <h3 className="text-sm font-extrabold text-[#221912]">Industrial Engineering Plan</h3>
               </div>
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10.5px] font-mono font-bold">
-                {plannedEfficiency}% Feasible
-              </span>
+              {orderScheduleDates?.isOverdue ? (
+                <span className="px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10.5px] font-bold" title="The planned completion date has passed">
+                  Overdue
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full bg-[#F6F1E8] text-[#5C4D3E] border border-[#E6DDCE] text-[10.5px] font-mono font-bold" title="The efficiency this plan assumes (not a feasibility check)">
+                  Planned efficiency {plannedEfficiency}%
+                </span>
+              )}
             </div>
 
             <div className="mt-4 space-y-2.5 text-xs">
@@ -706,6 +715,22 @@ export function CapacityPlanningPage() {
                   <span className="text-[10px] text-[#8C7E6E] ml-1">sec/pc</span>
                 </div>
               </div>
+
+              {/* Operators required (was calculated but never shown) */}
+              <div className="flex items-baseline justify-between p-2.5 bg-[#FAF7F2] rounded-xl border border-[#E6DDCE]">
+                <span className="text-[#8C7E6E] font-bold">Operators Required:</span>
+                <div className="text-right">
+                  <span className="text-xl font-black font-mono text-[#221912]">{calculations.plannedManpower}</span>
+                  <span className="text-[10px] text-[#8C7E6E] ml-1">planned · {Math.ceil(calculations.theoreticalManpower)} theoretical</span>
+                </div>
+              </div>
+
+              {orderScheduleDates?.isOverdue && (
+                <p role="alert" className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2 leading-snug">
+                  The planned completion date ({orderScheduleDates.plannedCompletionFormatted}) has passed, so these figures assume the
+                  whole order in 1 day. Update the order's dates in Production Orders for a realistic plan.
+                </p>
+              )}
             </div>
           </div>
 

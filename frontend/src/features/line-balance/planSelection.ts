@@ -100,3 +100,63 @@ export function checkPlanSave(input: {
   }
   return { errors };
 }
+
+/**
+ * Operators a plan may not use: anyone on two stations of this plan, or anyone already on ANOTHER order's released
+ * plan (one person can't work two lines). Returns readable problems; empty = fine.
+ */
+export function operatorConflicts(
+  stations: { operationName?: string; operatorIds: (string | number | null)[] }[],
+  otherPlans: { orderId: string | number; lineCode?: string; status?: string; assignments?: { operatorId?: string | number | null }[] }[],
+  currentOrderId: string | number | undefined,
+  operatorName: (id: string | number) => string,
+): string[] {
+  const problems: string[] = [];
+  const seenAt = new Map<string, string>();
+  for (const st of stations) {
+    for (const id of st.operatorIds) {
+      if (id == null || id === "") continue;
+      const key = String(id);
+      const where = st.operationName || "a station";
+      if (seenAt.has(key) && seenAt.get(key) !== where) problems.push(`${operatorName(id)} is on two stations (${seenAt.get(key)} and ${where}).`);
+      else seenAt.set(key, where);
+    }
+  }
+  const elsewhere = takenByOtherReleasedPlans(otherPlans, currentOrderId);
+  seenAt.forEach((_, key) => {
+    if (elsewhere.has(key)) problems.push(`${operatorName(key)} is already on ${elsewhere.get(key)}.`);
+  });
+  return problems;
+}
+
+/** operator id -> "LINE-01's released plan" for every operator on another order's released plan */
+export function takenByOtherReleasedPlans(
+  plans: { orderId: string | number; lineCode?: string; status?: string; assignments?: { operatorId?: string | number | null }[] }[],
+  currentOrderId: string | number | undefined,
+): Map<string, string> {
+  const taken = new Map<string, string>();
+  for (const p of plans) {
+    if (p.status !== "active" || String(p.orderId) === String(currentOrderId ?? "")) continue;
+    for (const a of p.assignments || []) {
+      if (a.operatorId != null) taken.set(String(a.operatorId), `${p.lineCode || "another line"}'s released plan`);
+    }
+  }
+  return taken;
+}
+
+/**
+ * The order a planning page should open on when nothing is chosen: the most urgent open order with a RELEASED plan,
+ * then the most urgent open order with any plan, then the first order (it used to be simply the newest order).
+ */
+export function defaultPlannedOrder<T extends { id?: string | number; status?: string; deliveryDate?: string }>(
+  orders: T[],
+  plans: { orderId: string | number; status?: string }[],
+): T | undefined {
+  const released = new Set(plans.filter(p => p.status === "active").map(p => String(p.orderId)));
+  const planned = new Set(plans.map(p => String(p.orderId)));
+  const open = orders.filter(o => o.status !== "COMPLETED");
+  const byDue = (a: T, b: T) => (a.deliveryDate || "9999-12-31").localeCompare(b.deliveryDate || "9999-12-31");
+  return [...open].filter(o => released.has(String(o.id))).sort(byDue)[0]
+    ?? [...open].filter(o => planned.has(String(o.id))).sort(byDue)[0]
+    ?? orders[0];
+}

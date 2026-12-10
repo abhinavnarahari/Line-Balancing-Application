@@ -37,7 +37,7 @@ public enum Intent {
     OVERVIEW("Overall counts of the application's data"),
 
     // Meta
-    HOW_TO("How to do something in the SewNexa application"),
+    HOW_TO("How to do something in the Made2Balance application"),
     GREETING("Greeting or asking what the assistant can do"),
     OUT_OF_SCOPE("Not about this application or its data"),
     UNKNOWN("Could not be understood");

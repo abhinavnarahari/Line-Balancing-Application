@@ -18,6 +18,7 @@ import {
   Cpu,
   BarChart3,
   GitFork,
+  ShieldCheck,
 } from "lucide-react";
 import { cn } from "../../utils/cn";
 import { motion, AnimatePresence } from "framer-motion";
@@ -102,6 +103,51 @@ export function Sidebar() {
       ];
     }
 
+    if (role === "SYSTEM_ADMIN") {
+      return [
+        {
+          group: "Dashboards & Monitoring",
+          items: [
+            { name: "Factory Overview", href: "/", icon: BarChart3 },
+            { name: "Plant Executive", href: "/plant-dashboard", icon: Factory },
+            { name: "Line Operations", href: "/line-dashboard", icon: Layers },
+            { name: "Live Monitoring", href: "/monitoring", icon: TrendingUp },
+          ],
+        },
+        {
+          group: "Pre-Production & Engineering",
+          items: [
+            { name: "Production Orders", href: "/orders", icon: ShoppingBag },
+            { name: "Operation Bulletins", href: "/operation-bulletins", icon: ClipboardList },
+            { name: "Capacity Planning", href: "/capacity-planning", icon: Calculator },
+            { name: "Line Architecture", href: "/line-design", icon: Cpu },
+          ],
+        },
+        {
+          group: "Line Balancing & Optimization",
+          items: [
+            { name: "Planned Balancing", href: "/line-balance", icon: Activity },
+            { name: "Multi-Line Optimizer", href: "/operator-allocation", icon: GitFork },
+            { name: "Operator Placement", href: "/operator-placement", icon: Users },
+          ],
+        },
+        {
+          group: "Workforce",
+          items: [
+            { name: "Daily Attendance", href: "/attendance", icon: CalendarCheck },
+            { name: "Shift Assignment", href: "/shift-assignment", icon: UserCheck },
+            { name: "Sewing Skill Matrix", href: "/skill-matrix", icon: Star },
+          ],
+        },
+        {
+          group: "Administration",
+          items: [
+            { name: "User Accounts", href: "/settings/users", icon: ShieldCheck },
+          ],
+        },
+      ];
+    }
+
     if (role === "PRODUCTION_MANAGER") {
       return [
         {
@@ -117,6 +163,9 @@ export function Sidebar() {
           group: "Orders & Line Balancing",
           items: [
             { name: "Production Orders", href: "/orders", icon: ShoppingBag },
+            { name: "Operation Bulletins", href: "/operation-bulletins", icon: ClipboardList },
+            { name: "Capacity Planning", href: "/capacity-planning", icon: Calculator },
+            { name: "Line Architecture", href: "/line-design", icon: Cpu },
             { name: "Planned Balancing", href: "/line-balance", icon: Activity },
           ],
         },
@@ -124,6 +173,7 @@ export function Sidebar() {
           group: "Workforce & Skill Governance",
           items: [
             { name: "Daily Attendance", href: "/attendance", icon: CalendarCheck },
+            { name: "Shift Assignment", href: "/shift-assignment", icon: UserCheck },
             { name: "Sewing Skill Matrix", href: "/skill-matrix", icon: Star },
           ],
         },
@@ -277,8 +327,8 @@ export function Sidebar() {
           </nav>
         </div>
 
-        {/* Settings Footer */}
-        <div className="p-3 border-t border-[#0A2947]">
+        {/* Settings Footer (planners only; supervisors don't change masters) */}
+        {user?.role !== "LINE_SUPERVISOR" && <div className="p-3 border-t border-[#0A2947]">
           <Link
             to="/settings"
             title={isCollapsed ? "Settings & Masters" : undefined}
@@ -308,7 +358,7 @@ export function Sidebar() {
               )}
             </AnimatePresence>
           </Link>
-        </div>
+        </div>}
       </motion.div>
     </>
   );

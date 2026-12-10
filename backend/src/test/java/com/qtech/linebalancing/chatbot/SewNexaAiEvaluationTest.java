@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 /**
- * Evaluation suite for SewNexa AI. Every expected value is computed from the database at test time, so the suite
+ * Evaluation suite for Made2Balance AI. Every expected value is computed from the database at test time, so the suite
  * stays valid as data changes. Prints an accuracy report and requires 100%.
  * Requires the local PostgreSQL with the sample dataset (used by the other integration tests).
  */
@@ -145,8 +145,8 @@ class SewNexaAiEvaluationTest {
 
         // Orders & production
         Order po1 = orders.findAll().stream().filter(o -> o.getOrderNo().equals("PO-2026-001")).findFirst().orElse(orders.findAll().get(0));
-        long good = Optional.ofNullable(pieceLogs.sumGoodQtyForOrder(po1.getId())).orElse(0L);
-        expect("What is the progress of order " + po1.getOrderNo() + "?", Intent.ORDER_STATUS, Fmt.num(good) + " of " + Fmt.num(po1.getTotalQuantity()));
+        // Progress is reported as finished garments (end-of-line flow, as in Planned Lines), not the sum of every operation pass
+        expect("What is the progress of order " + po1.getOrderNo() + "?", Intent.ORDER_STATUS, " of " + Fmt.num(po1.getTotalQuantity()) + " pcs** finished");
         orders.findAll().stream().filter(o -> o.getDeliveryDate() != null && !o.getId().equals(po1.getId())).findFirst()
                 .ifPresent(o -> expect("When is " + o.getOrderNo() + " due?", Intent.ORDER_STATUS, Fmt.date(o.getDeliveryDate())));
         long inProduction = orders.findAll().stream().filter(o -> o.getStatus() == Order.Status.IN_PRODUCTION).count();
@@ -163,9 +163,10 @@ class SewNexaAiEvaluationTest {
         // Help, scope, honesty
         expect("How do I balance a line?", Intent.HOW_TO, "/line-balance");
         expect("How do I reset a user's password?", Intent.HOW_TO, "User Accounts");
-        expect("hello", Intent.GREETING, "SewNexa AI");
-        expect("What is the weather in Delhi?", Intent.OUT_OF_SCOPE, "only help with **SewNexa**");
-        expect("Who won the cricket match yesterday?", Intent.OUT_OF_SCOPE, "only help with **SewNexa**");
+        expect("hello", Intent.GREETING, "Made2Balance AI");
+        expect("What are the features of Made2Balance?", Intent.GREETING, "Made2Balance AI");
+        expect("What is the weather in Delhi?", Intent.OUT_OF_SCOPE, "only help with **Made2Balance**");
+        expect("Who won the cricket match yesterday?", Intent.OUT_OF_SCOPE, "only help with **Made2Balance**");
         expect("Show operator Ramesh Babu", Intent.UNKNOWN, "couldn't find");
         long poojas = active.stream().filter(o -> o.getName().toLowerCase().startsWith("pooja ")).count();
         if (poojas > 1) expect("Show Pooja's profile", Intent.OPERATOR_PROFILE, "more than one operator");
@@ -174,7 +175,7 @@ class SewNexaAiEvaluationTest {
     @Test
     void goldenQuestionsAreAnsweredCorrectly() {
         List<String> failures = new ArrayList<>();
-        StringBuilder report = new StringBuilder("\n=== SewNexa AI evaluation ===\n");
+        StringBuilder report = new StringBuilder("\n=== Made2Balance AI evaluation ===\n");
         for (Case c : cases) {
             GroundedAssistant.Reply r = ai.ask(c.question(), null, null);
             boolean intentOk = r.intent() == c.intent();

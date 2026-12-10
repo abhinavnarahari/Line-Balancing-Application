@@ -1,14 +1,19 @@
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import { X, Users, UserCheck, Star, Sparkles, ExternalLink, ShieldCheck, AlertCircle } from "lucide-react";
 import type { ImmediateActionItem } from "./useImmediateActions";
 import type { Operator } from "../operators/api";
 import { Link } from "react-router-dom";
+import { linePlanApi } from "../line-balance/api";
+import { getErrorMessage } from "../../lib/api";
+import { planSubstitution } from "./substitution";
 
 interface ReplacementModalProps {
   isOpen: boolean;
   onClose: () => void;
   item: ImmediateActionItem | null;
-  onAssignReplacement?: (candidate: Operator) => void;
+  /** Called after the substitute has been saved on the released line plan(s); `stations` = stations swapped */
+  onAssignReplacement?: (candidate: Operator, stations: number) => void;
 }
 
 export function ReplacementModal({
@@ -17,7 +22,35 @@ export function ReplacementModal({
   item,
   onAssignReplacement,
 }: ReplacementModalProps) {
+  const [deployingId, setDeployingId] = useState<string | number | null>(null);
+  const [deployError, setDeployError] = useState<string | null>(null);
+
   if (!isOpen || !item) return null;
+
+  /** Swaps the absent operator for the substitute on every released line plan, then reports back. */
+  const deploy = async (candidate: Operator) => {
+    if (!item) return;
+    setDeployingId(candidate.id);
+    setDeployError(null);
+    try {
+      const plans = await linePlanApi.getAllPlans();
+      const result = planSubstitution(plans || [],
+        { id: item.operatorId, name: item.operatorName },
+        { id: candidate.id, name: candidate.name });
+      if (!result.ok) {
+        setDeployError(result.reason);
+        return;
+      }
+      for (const u of result.updates) await linePlanApi.savePlan(u.request);
+      onAssignReplacement?.(candidate, result.stations);
+      setDeployError(null);
+      onClose();
+    } catch (err) {
+      setDeployError(getErrorMessage(err, "The substitute could not be saved on the line plan."));
+    } finally {
+      setDeployingId(null);
+    }
+  };
 
   const content = (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200 font-sans">
@@ -112,6 +145,12 @@ export function ReplacementModal({
               </span>
             </div>
 
+            {deployError && (
+              <div role="alert" className="mb-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-px" />
+                <span>{deployError}</span>
+              </div>
+            )}
             {item.replacementCandidates.length > 0 ? (
               <div className="space-y-3">
                 {item.replacementCandidates.map(cand => (
@@ -167,14 +206,12 @@ export function ReplacementModal({
                       </Link>
                       <button
                         type="button"
-                        onClick={() => {
-                          onAssignReplacement?.(cand.operator);
-                          onClose();
-                        }}
+                        onClick={() => deploy(cand.operator)}
+                        disabled={deployingId != null}
                         className="px-4 py-2 bg-[#9C5B3C] hover:bg-[#854B2F] active:scale-95 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
                       >
                         <UserCheck className="w-3.5 h-3.5" />
-                        <span>Deploy Substitute</span>
+                        <span>{deployingId === cand.operator.id ? "Deploying…" : "Deploy Substitute"}</span>
                       </button>
                     </div>
                   </div>

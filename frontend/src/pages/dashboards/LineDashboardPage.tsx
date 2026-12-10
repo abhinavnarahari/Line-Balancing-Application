@@ -25,6 +25,8 @@ export function LineDashboardPage() {
   const [timesheetData, setTimesheetData] = useState<OperatorTimesheet24h[]>([]);
   const [pieceLogs, setPieceLogs] = useState<PieceProductionLog[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
+  // All logs of the orders on released plans, for cumulative "order quantity completed"
+  const [orderLogs, setOrderLogs] = useState<PieceProductionLog[]>([]);
   const [loading, setLoading] = useState(true);
 
   const loadData = useCallback(async (showLoading = true) => {
@@ -46,7 +48,12 @@ export function LineDashboardPage() {
       if (lns.status === "fulfilled") setLines(lns.value || []);
       if (ords.status === "fulfilled") setOrders(ords.value || []);
       if (bulls.status === "fulfilled") setBulletins(bulls.value || []);
-      if (plans.status === "fulfilled") setLinePlans(plans.value || []);
+      if (plans.status === "fulfilled") {
+        setLinePlans(plans.value || []);
+        const orderIds = [...new Set((plans.value || []).filter(p => p.status === "active" && p.orderId != null).map(p => String(p.orderId)))];
+        const perOrder = await Promise.allSettled(orderIds.map(id => pieceProductionApi.getLogsByOrder(id)));
+        setOrderLogs(perOrder.flatMap(r => (r.status === "fulfilled" ? r.value || [] : [])));
+      }
       if (oprs.status === "fulfilled") setOperators(oprs.value || []);
       if (shfs.status === "fulfilled") setShifts(shfs.value || []);
       if (tms.status === "fulfilled") setTimesheetData(tms.value || []);
@@ -80,6 +87,7 @@ export function LineDashboardPage() {
         timesheetData={timesheetData}
         pieceLogs={pieceLogs}
         attendance={attendance}
+        orderLogs={orderLogs}
         onRefresh={() => loadData(true)}
         loading={loading}
       />

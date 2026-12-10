@@ -360,6 +360,7 @@ export function TodayImmediateActions({
         onClose={() => setSelectedReplacementItem(null)}
         item={selectedReplacementItem}
         onAssignReplacement={() => {
+          // ReplacementModal has saved the substitute on the line plan; refresh the list
           onRefresh?.();
         }}
       />

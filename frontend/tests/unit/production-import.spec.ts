@@ -49,3 +49,19 @@ test("problems are reported per Excel row, including runs already recorded", () 
     "Row 10: Lakshmi (97416) already has a run starting 14:00 on 2026-11-12",
   ]);
 });
+
+test("overlapping runs (in the file or already recorded) and future dates are reported", () => {
+  const { runs, errors } = parseProductionRows([
+    row({ "Start Time": "10:00", "End Time": "11:00" }),
+    row({ "Start Time": "10:30", "End Time": "11:30" }),
+    row({ "Start Time": "11:00", "End Time": "12:00" }),
+    row({ "Start Time": "13:30", "End Time": "14:30" }),
+    row({ Date: "2026-11-20", "Start Time": "08:00", "End Time": "09:00" }),
+  ], operators, operations, orders, [{ operatorId: 1, logDate: "2026-11-12", startTime: "14:00:00", endTime: "15:00:00" }], "2026-11-12", "2026-11-15");
+  expect(runs).toHaveLength(2);
+  expect(errors.messages).toEqual([
+    "Row 3: Lakshmi (97416) already has a run 10:00-11:00 on 2026-11-12 that overlaps 10:30-11:30",
+    "Row 5: Lakshmi (97416) already has a run 14:00-15:00 on 2026-11-12 that overlaps 13:30-14:30",
+    "Row 6: Date 2026-11-20 is in the future",
+  ]);
+});

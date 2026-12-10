@@ -55,8 +55,17 @@ public class AttendanceService {
      * Upsert attendance: update if exists for same date+operator+shift, otherwise insert.
      * Automatically triggers a high-priority manager notification if check-in is late.
      */
+    /** Attendance is a record of what happened: today and earlier days only. */
+    private static void rejectFutureDate(LocalDate date) {
+        if (date != null && date.isAfter(LocalDate.now())) {
+            throw new com.qtech.linebalancing.common.exception.BusinessRuleException(
+                    "Attendance can't be marked for a future date (" + date + ").");
+        }
+    }
+
     @Transactional
     public AttendanceResponse markAttendance(AttendanceRequest request) {
+        rejectFutureDate(request.getAttendanceDate());
         Operator operator = operatorService.findEntityById(request.getOperatorId());
         Shift shift = shiftRepository.findById(request.getShiftId())
                 .orElseThrow(() -> new ResourceNotFoundException("Shift", "id", request.getShiftId()));
@@ -116,6 +125,7 @@ public class AttendanceService {
             com.qtech.linebalancing.common.BeanUtil.getBean(com.qtech.linebalancing.operator.repository.OperatorRepository.class);
 
         for (com.qtech.linebalancing.attendance.dto.BiometricSyncRequest req : requests) {
+            rejectFutureDate(req.getAttendanceDate());
             Operator operator = opRepo.findByEmployeeIdIgnoreCase(req.getEmployeeId()).orElse(null);
             
             if (operator == null) continue;

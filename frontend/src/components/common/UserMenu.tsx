@@ -83,7 +83,7 @@ export const UserMenu: React.FC = () => {
 
             {/* Navigation & Actions */}
             <div className="p-2 space-y-1 bg-[#FAF7F2]/50">
-              <button
+              {user?.role !== "LINE_SUPERVISOR" && <button
                 onClick={() => {
                   setIsOpen(false);
                   navigate("/settings");
@@ -92,7 +92,7 @@ export const UserMenu: React.FC = () => {
               >
                 <Settings className="w-4 h-4 text-[#8C7E6E]" />
                 <span>System Masters & Settings</span>
-              </button>
+              </button>}
 
               <button
                 onClick={() => {

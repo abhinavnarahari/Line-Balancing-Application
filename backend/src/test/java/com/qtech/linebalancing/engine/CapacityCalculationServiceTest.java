@@ -72,4 +72,20 @@ class CapacityCalculationServiceTest {
         assertEquals(94.12, result.getRequiredDesignCapacityPerHour(), 0.1); // 80 / 0.85
         assertEquals(38.25, result.getDesignedPitchSecs(), 0.1); // 45.0 * 0.85
     }
+
+    @Test
+    @DisplayName("UAT: exact shift minutes and the per-shift target give the same takt as the planning screen")
+    void exactShiftMinutesAndShiftTargetMatchTheScreen() {
+        // G shift 09:00-17:30 (510 min) with a 60-min break = 450 net min; 17 pcs per shift
+        var result = service.calculate(CapacityCalculationService.CapacityCalculationRequest.builder()
+                .shiftHours(8).shiftMinutes(510).breakMinutes(60)
+                .targetShiftOutput(17).targetHourlyOutput(2)
+                .plannedEfficiency(80.0).totalSmvMinutes(410.9 / 60.0)
+                .build());
+        assertEquals(450, result.getNetWorkingMinutesPerShift());
+        assertEquals(17, result.getTargetShiftOutput());
+        assertEquals(1588.24, result.getCustomerTaktSecs(), 0.05);   // 27000 s / 17 pcs (it used to save 1800 s)
+        assertEquals(1270.59, result.getDesignedPitchSecs(), 0.1);   // takt × 80%
+        assertEquals(2, result.getTargetHourlyOutput());             // 2.27 pcs/h, stored rounded
+    }
 }
