@@ -19,10 +19,14 @@ import {
   BarChart3,
   GitFork,
   ShieldCheck,
+  CalendarRange,
+  PackageCheck,
+  ClipboardCheck,
 } from "lucide-react";
 import { cn } from "../../utils/cn";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "../../features/auth/AuthContext";
+import { defaultRouteFor } from "../../features/auth/types";
 import { BrandLogo } from "./BrandLogo";
 import { BRAND } from "./brand";
 
@@ -82,6 +86,7 @@ export function Sidebar() {
             { name: "Live Monitoring", href: "/monitoring", icon: TrendingUp },
             { name: "Line Operations", href: "/line-dashboard", icon: Layers },
             { name: "Operator Placement", href: "/operator-placement", icon: Users },
+            { name: "Day-End Output", href: "/day-end-output", icon: ClipboardCheck },
           ],
         },
         {
@@ -98,6 +103,7 @@ export function Sidebar() {
             { name: "Planned Balancing", href: "/line-balance", icon: Activity },
             { name: "Operation Bulletins", href: "/operation-bulletins", icon: ClipboardList },
             { name: "Production Orders", href: "/orders", icon: ShoppingBag },
+            { name: "Monthly Plan", href: "/monthly-planning", icon: CalendarRange },
           ],
         },
       ];
@@ -108,10 +114,11 @@ export function Sidebar() {
         {
           group: "Dashboards & Monitoring",
           items: [
-            { name: "Factory Overview", href: "/", icon: BarChart3 },
+            { name: "Factory Overview", href: "/overall-dashboard", icon: BarChart3 },
             { name: "Plant Executive", href: "/plant-dashboard", icon: Factory },
             { name: "Line Operations", href: "/line-dashboard", icon: Layers },
             { name: "Live Monitoring", href: "/monitoring", icon: TrendingUp },
+            { name: "Day-End Output", href: "/day-end-output", icon: ClipboardCheck },
           ],
         },
         {
@@ -121,6 +128,8 @@ export function Sidebar() {
             { name: "Operation Bulletins", href: "/operation-bulletins", icon: ClipboardList },
             { name: "Capacity Planning", href: "/capacity-planning", icon: Calculator },
             { name: "Line Architecture", href: "/line-design", icon: Cpu },
+            { name: "Monthly Planning", href: "/monthly-planning", icon: CalendarRange },
+            { name: "Job Orders", href: "/job-orders", icon: PackageCheck },
           ],
         },
         {
@@ -153,10 +162,11 @@ export function Sidebar() {
         {
           group: "Executive Cockpit & Monitoring",
           items: [
-            { name: "Factory Overview", href: "/", icon: BarChart3 },
+            { name: "Factory Overview", href: "/overall-dashboard", icon: BarChart3 },
             { name: "Plant Executive", href: "/plant-dashboard", icon: Factory },
             { name: "Line Operations", href: "/line-dashboard", icon: Layers },
             { name: "Live Monitoring", href: "/monitoring", icon: TrendingUp },
+            { name: "Day-End Output", href: "/day-end-output", icon: ClipboardCheck },
           ],
         },
         {
@@ -166,6 +176,8 @@ export function Sidebar() {
             { name: "Operation Bulletins", href: "/operation-bulletins", icon: ClipboardList },
             { name: "Capacity Planning", href: "/capacity-planning", icon: Calculator },
             { name: "Line Architecture", href: "/line-design", icon: Cpu },
+            { name: "Monthly Planning", href: "/monthly-planning", icon: CalendarRange },
+            { name: "Job Orders", href: "/job-orders", icon: PackageCheck },
             { name: "Planned Balancing", href: "/line-balance", icon: Activity },
           ],
         },
@@ -189,6 +201,8 @@ export function Sidebar() {
           { name: "Operation Bulletins", href: "/operation-bulletins", icon: ClipboardList },
           { name: "Capacity Planning", href: "/capacity-planning", icon: Calculator },
           { name: "Line Architecture", href: "/line-design", icon: Cpu },
+          { name: "Monthly Planning", href: "/monthly-planning", icon: CalendarRange },
+          { name: "Job Orders", href: "/job-orders", icon: PackageCheck },
         ],
       },
       {
@@ -205,6 +219,7 @@ export function Sidebar() {
         items: [
           { name: "Live Monitoring", href: "/monitoring", icon: TrendingUp },
           { name: "Line Operations", href: "/line-dashboard", icon: Layers },
+          { name: "Day-End Output", href: "/day-end-output", icon: ClipboardCheck },
         ],
       },
     ];
@@ -238,7 +253,7 @@ export function Sidebar() {
             </button>
           ) : (
             <>
-              <Link to="/" className="flex items-center cursor-pointer opacity-95 hover:opacity-100 transition-opacity" title={BRAND.name}>
+              <Link to={user ? defaultRouteFor(user.role) : "/"} className="flex items-center cursor-pointer opacity-95 hover:opacity-100 transition-opacity" title={BRAND.name}>
                 <BrandLogo width={96} showTagline={false} variant="reversed" />
               </Link>
 

@@ -14,4 +14,7 @@ public class ChatMessageRequest {
     private ChatContextDto context;
 
     private String userIdentifier;
+    /** Set by the controller from the signed-in user, never from the client */
+    private String userName;
+    private String userRole;
 }

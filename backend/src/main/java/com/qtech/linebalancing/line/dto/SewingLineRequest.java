@@ -26,6 +26,10 @@ public class SewingLineRequest {
     private String floor;
     @Size(max = 100, message = "Department can be at most 100 characters")
     private String department;
+    @Size(max = 30, message = "Unit can be at most 30 characters")
+    private String unitCode;
+    @Size(max = 60, message = "Product category can be at most 60 characters")
+    private String productCategory;
     @Size(max = 150, message = "Line supervisor can be at most 150 characters")
     private String supervisorName;
     @Size(max = 150, message = "IE in-charge can be at most 150 characters")

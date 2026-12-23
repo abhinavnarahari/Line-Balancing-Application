@@ -32,6 +32,14 @@ public class SewingLine extends AuditableEntity {
     @Builder.Default
     private String department = "Sewing Floor";
 
+    /** Production unit the line belongs to (e.g. U12B), used by monthly planning */
+    @Column(name = "unit_code", length = 30)
+    private String unitCode;
+
+    /** Product category / vertical the line normally sews (e.g. Women's Innerwear), used by monthly planning */
+    @Column(name = "product_category", length = 60)
+    private String productCategory;
+
     @Column(name = "supervisor_name", length = 150)
     private String supervisorName;
 

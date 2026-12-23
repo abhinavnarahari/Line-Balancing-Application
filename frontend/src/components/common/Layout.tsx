@@ -8,6 +8,7 @@ import { ChatbotDrawer, ChatbotFloatingButton } from "../../features/chatbot";
 import { UserMenu } from "./UserMenu";
 import { ExportColumnsDialogHost } from "../ui/ExportColumnsDialog";
 import { useAuth } from "../../features/auth/AuthContext";
+import { saveLastPage } from "../../features/auth/lastPage";
 
 const routeLabels: Record<string, string> = {
   "/":                   "Factory Overview Dashboard",
@@ -44,6 +45,11 @@ export function Layout() {
   const { user } = useAuth();
   const pageLabel = routeLabels[location.pathname] || "Line Balancing Suite";
   const [isChatOpen, setIsChatOpen] = useState(false);
+
+  // Remember where the user is, so the app's main address and the next sign-in reopen this page
+  useEffect(() => {
+    if (user) saveLastPage(user.id, location.pathname + location.search);
+  }, [user, location.pathname, location.search]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

@@ -25,5 +25,7 @@ export function useSubmitGuard() {
     }
   }, []);
 
-  return { saving, error, run };
+  const reset = useCallback(() => setError(null), []);
+
+  return { saving, error, run, reset };
 }

@@ -78,6 +78,8 @@ public class SewingLineService {
                 .lineType(request.getLineType() != null && !request.getLineType().trim().isEmpty() ? request.getLineType().trim() : "PBS")
                 .floor(request.getFloor())
                 .department(request.getDepartment() != null && !request.getDepartment().trim().isEmpty() ? request.getDepartment().trim() : "Sewing Floor")
+                .unitCode(blankToNull(request.getUnitCode()))
+                .productCategory(blankToNull(request.getProductCategory()))
                 .supervisorName(request.getSupervisorName())
                 .ieInCharge(request.getIeInCharge())
                 .qcInspector(request.getQcInspector())
@@ -121,6 +123,9 @@ public class SewingLineService {
         if (request.getDepartment() != null) {
             line.setDepartment(request.getDepartment().trim());
         }
+        // Optional planning fields: only changed when sent, so older clients don't clear them
+        if (request.getUnitCode() != null) line.setUnitCode(blankToNull(request.getUnitCode()));
+        if (request.getProductCategory() != null) line.setProductCategory(blankToNull(request.getProductCategory()));
         line.setSupervisorName(request.getSupervisorName());
         line.setIeInCharge(request.getIeInCharge());
         line.setQcInspector(request.getQcInspector());
@@ -217,5 +222,8 @@ public class SewingLineService {
     public SewingLine findEntityById(Long id) {
         return sewingLineRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Sewing Line not found with id: " + id));
+    }
+    private static String blankToNull(String value) {
+        return value == null || value.trim().isEmpty() ? null : value.trim();
     }
 }

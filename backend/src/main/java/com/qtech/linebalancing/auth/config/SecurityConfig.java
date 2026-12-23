@@ -46,6 +46,7 @@ public class SecurityConfig {
             "/api/shift-assignments/**",
             "/api/piece-production/**",
             "/api/hourly-production/**",
+            "/api/line-outputs/**",
             "/api/skill-matrix/performance-logs/**",
             "/api/skill-matrix/auto-update",
             "/api/notifications/**",

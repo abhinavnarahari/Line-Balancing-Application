@@ -2,7 +2,8 @@ import { api } from "../../lib/api";
 import type { ChatMessage, ChatConversation, SendMessageRequest, FeedbackRequest, PromptCategory } from "./types";
 
 export async function sendChatMessage(request: SendMessageRequest): Promise<ChatMessage> {
-  return (await api.post("/chatbot/chat", request)) as unknown as ChatMessage;
+  // Claude may run several data queries before it answers
+  return (await api.post("/chatbot/chat", request, { timeout: 120000 })) as unknown as ChatMessage;
 }
 
 export async function getChatConversations(userIdentifier = "default_user"): Promise<ChatConversation[]> {

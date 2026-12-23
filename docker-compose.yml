@@ -50,6 +50,10 @@ services:
       # Flyway runs in strict mode (see application.yml). One-off history repair: FLYWAY_REPAIR_ON_START=true
       FLYWAY_REPAIR_ON_START: ${FLYWAY_REPAIR_ON_START:-false}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+      # Made2Balance AI (Claude). Leave ANTHROPIC_API_KEY empty to use the built-in assistant only.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      ANTHROPIC_EFFORT: ${ANTHROPIC_EFFORT:-medium}
       LLM_API_KEY: ${LLM_API_KEY:-YOUR_LLM_API_KEY}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}
       LLM_MODEL: ${LLM_MODEL:-gemini-3.8-flash}

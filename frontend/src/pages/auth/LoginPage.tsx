@@ -4,6 +4,7 @@ import { Lock, Mail, Eye, EyeOff, ArrowRight, ShieldCheck, AlertCircle, Info } f
 import { motion } from "framer-motion";
 import { useAuth } from "../../features/auth/AuthContext";
 import { defaultRouteFor } from "../../features/auth/types";
+import { isRestorablePath, readLastPage } from "../../features/auth/lastPage";
 import { getErrorMessage } from "../../lib/api";
 import { Button } from "../../components/ui/Button";
 import { BrandLogo } from "../../components/common/BrandLogo";
@@ -20,12 +21,14 @@ export const LoginPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [showForgotHelp, setShowForgotHelp] = useState(false);
 
-  const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
+  const fromLocation = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from;
+  const asked = fromLocation?.pathname ? fromLocation.pathname + (fromLocation.search ?? "") : null;
+  const from = isRestorablePath(asked) ? asked : null;
 
   // Already signed in (e.g. session restored) — go straight to the app.
   React.useEffect(() => {
     if (isAuthenticated && user) {
-      navigate(from || defaultRouteFor(user.role), { replace: true });
+      navigate(from || readLastPage(user.id) || defaultRouteFor(user.role), { replace: true });
     }
   }, [isAuthenticated, user, navigate, from]);
 
@@ -39,7 +42,7 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
     try {
       const me = await login({ email, password });
-      navigate(from || defaultRouteFor(me.role), { replace: true });
+      navigate(from || readLastPage(me.id) || defaultRouteFor(me.role), { replace: true });
     } catch (err) {
       setError(getErrorMessage(err, "Sign-in failed. Please try again."));
       setPassword("");

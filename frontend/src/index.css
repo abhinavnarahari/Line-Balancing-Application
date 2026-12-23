@@ -312,6 +312,18 @@ select:focus {
   background-color: #FFFFFF;
 }
 
+/* A select inside a styled wrapper (toolbar filters that carry their label inside the control) */
+select.select-bare,
+select.select-bare:hover:not(:disabled),
+select.select-bare:focus {
+  border: 0 !important;
+  border-radius: 0;
+  box-shadow: none !important;
+  background-color: transparent;
+  background-position: right 0.25rem center;
+  padding-right: 1.6rem !important;
+}
+
 select:disabled {
   opacity: 0.55;
   cursor: not-allowed;

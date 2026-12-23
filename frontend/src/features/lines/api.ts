@@ -20,6 +20,10 @@ export interface SewingLine {
   lineType: LineType | string;
   floor?: string;
   department?: string;
+  /** Production unit (e.g. U12B), used by Monthly Planning */
+  unitCode?: string | null;
+  /** Product category / vertical the line sews, used by Monthly Planning */
+  productCategory?: string | null;
   supervisorName?: string;
   ieInCharge?: string;
   qcInspector?: string;

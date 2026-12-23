@@ -26,6 +26,8 @@ public class ChatbotController {
     public ResponseEntity<ApiResponse<ChatMessageResponse>> chat(@Valid @RequestBody ChatMessageRequest request,
                                                                  @AuthenticationPrincipal AppUserPrincipal principal) {
         request.setUserIdentifier(principal.getEmail()); // never trust a client-supplied identity
+        request.setUserName(principal.getFullName());
+        request.setUserRole(principal.getRole() != null ? principal.getRole().getTitle() : null);
         ChatMessageResponse response = chatbotService.processMessage(request);
         return ResponseEntity.ok(ApiResponse.success("Message processed successfully", response));
     }
@@ -34,6 +36,8 @@ public class ChatbotController {
     public SseEmitter streamChat(@Valid @RequestBody ChatMessageRequest request,
                                  @AuthenticationPrincipal AppUserPrincipal principal) {
         request.setUserIdentifier(principal.getEmail());
+        request.setUserName(principal.getFullName());
+        request.setUserRole(principal.getRole() != null ? principal.getRole().getTitle() : null);
         return chatbotService.streamMessage(request);
     }
 

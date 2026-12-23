@@ -38,11 +38,13 @@ public class ChatbotService {
     private final ChatMessageRepository messageRepository;
     private final ChatFeedbackRepository feedbackRepository;
     private final GroundedAssistant assistant;
+    private final com.qtech.linebalancing.chatbot.ai.ClaudeAssistant claudeAssistant;
     private final ObjectMapper objectMapper;
     private final PlatformTransactionManager transactionManager;
 
     /** Conversation id and what the previous answer was about, captured in the first (short) transaction. */
-    private record PreparedTurn(Long conversationId, ConversationState previous) {
+    private record PreparedTurn(Long conversationId, ConversationState previous,
+                                List<com.qtech.linebalancing.chatbot.ai.ClaudeAssistant.Turn> history) {
     }
 
     /**
@@ -80,12 +82,32 @@ public class ChatbotService {
                     previous = ConversationState.fromJson(previousMessages.get(i).getAssistantState());
                 }
             }
-            return new PreparedTurn(conversation.getId(), previous);
+            // Earlier messages for Claude (the message just saved is the current question, so it is left out)
+            List<com.qtech.linebalancing.chatbot.ai.ClaudeAssistant.Turn> history = previousMessages.stream()
+                    .limit(Math.max(0, previousMessages.size() - 1))
+                    .map(m -> new com.qtech.linebalancing.chatbot.ai.ClaudeAssistant.Turn(
+                            m.getSender() == ChatMessage.MessageSender.USER, m.getMessageText()))
+                    .toList();
+            return new PreparedTurn(conversation.getId(), previous, history);
         });
 
         // 2. Answer outside any write transaction (the assistant reads in its own read-only transaction)
-        GroundedAssistant.Reply reply = assistant.ask(request.getMessage(), request.getContext(), turn.previous());
-        Answer result = reply.answer();
+        // Claude first (when configured); the rule-based assistant answers when Claude is off or unavailable
+        Answer result;
+        String intentName;
+        String stateJson;
+        var ai = claudeAssistant.answer(request.getMessage(), turn.history(), request.getContext(),
+                request.getUserName(), request.getUserRole());
+        if (ai.isPresent()) {
+            result = Answer.of(ai.get().text(), List.of(), List.of());
+            intentName = "AI";
+            stateJson = turn.previous() != null ? turn.previous().toJson() : null;
+        } else {
+            GroundedAssistant.Reply reply = assistant.ask(request.getMessage(), request.getContext(), turn.previous());
+            result = reply.answer();
+            intentName = reply.intent().name();
+            stateJson = reply.state() != null ? reply.state().toJson() : null;
+        }
 
         String payloadJson = null;
         if (result.payload() != null) {
@@ -96,7 +118,8 @@ public class ChatbotService {
             }
         }
         final String payload = payloadJson;
-        final String stateJson = reply.state() != null ? reply.state().toJson() : null;
+        final String assistantState = stateJson;
+        final String intent = intentName;
 
         // 3. Persist the assistant reply
         ChatMessage assistantMessage = tx.execute(status -> {
@@ -106,11 +129,11 @@ public class ChatbotService {
                     .conversation(conversation)
                     .sender(ChatMessage.MessageSender.ASSISTANT)
                     .messageText(result.text())
-                    .intent(reply.intent().name())
+                    .intent(intent)
                     .dataSource(result.dataAvailable() ? "APPLICATION_DATA" : "NONE")
                     .dataAvailable(result.dataAvailable())
                     .structuredPayload(payload)
-                    .assistantState(stateJson)
+                    .assistantState(assistantState)
                     .createdAt(LocalDateTime.now())
                     .build());
             conversation.setUpdatedAt(LocalDateTime.now());
@@ -136,7 +159,7 @@ public class ChatbotService {
      * Real-time Streaming SSE Handler.
      */
     public SseEmitter streamMessage(ChatMessageRequest request) {
-        SseEmitter emitter = new SseEmitter(60000L); // 60s timeout
+        SseEmitter emitter = new SseEmitter(150000L); // 150 s: Claude may run several queries
 
         CompletableFuture.runAsync(() -> {
             try {

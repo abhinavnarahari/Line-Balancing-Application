@@ -14,6 +14,8 @@ public class SewingLineResponse {
     private String lineType;
     private String floor;
     private String department;
+    private String unitCode;
+    private String productCategory;
     private String supervisorName;
     private String ieInCharge;
     private String qcInspector;
@@ -40,6 +42,8 @@ public class SewingLineResponse {
                 .lineType(line.getLineType() != null ? line.getLineType() : "PBS")
                 .floor(line.getFloor())
                 .department(line.getDepartment() != null ? line.getDepartment() : "Sewing Floor")
+                .unitCode(line.getUnitCode())
+                .productCategory(line.getProductCategory())
                 .supervisorName(line.getSupervisorName())
                 .ieInCharge(line.getIeInCharge())
                 .qcInspector(line.getQcInspector())

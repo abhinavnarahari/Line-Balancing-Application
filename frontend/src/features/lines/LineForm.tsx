@@ -30,6 +30,8 @@ export const LineForm: React.FC<LineFormProps> = ({
     lineType: (initialData?.lineType || "PBS") as LineType,
     floor: initialData?.floor || "",
     department: initialData?.department || "",
+    unitCode: initialData?.unitCode || "",
+    productCategory: initialData?.productCategory || "",
     supervisorName: initialData?.supervisorName || "",
     ieInCharge: initialData?.ieInCharge || "",
     qcInspector: initialData?.qcInspector || "",
@@ -55,6 +57,8 @@ export const LineForm: React.FC<LineFormProps> = ({
         lineType: (initialData.lineType || "PBS") as LineType,
         floor: initialData.floor || "",
         department: initialData.department || "",
+        unitCode: initialData.unitCode || "",
+        productCategory: initialData.productCategory || "",
         supervisorName: initialData.supervisorName || "",
         ieInCharge: initialData.ieInCharge || "",
         qcInspector: initialData.qcInspector || "",
@@ -335,6 +339,34 @@ export const LineForm: React.FC<LineFormProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold uppercase text-[#8C7E6E]">Unit (optional)</label>
+            <input
+              type="text"
+              name="unitCode"
+              maxLength={30}
+              value={formData.unitCode}
+              onChange={handleChange}
+              placeholder="e.g. U12B"
+              title="Production unit, used by Monthly Planning to plan this line with its unit"
+              className="w-full px-3 py-2 bg-white border border-[#E6DDCE] rounded-xl text-xs font-bold text-[#221912] focus:outline-hidden focus:border-[#9C5B3C]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold uppercase text-[#8C7E6E]">Product Category (optional)</label>
+            <input
+              type="text"
+              name="productCategory"
+              maxLength={60}
+              value={formData.productCategory}
+              onChange={handleChange}
+              placeholder="e.g. Women's Innerwear"
+              title="Vertical the line normally sews; Monthly Planning keeps the line within this category"
+              className="w-full px-3 py-2 bg-white border border-[#E6DDCE] rounded-xl text-xs font-bold text-[#221912] focus:outline-hidden focus:border-[#9C5B3C]"
+            />
+          </div>
+
           <div className="space-y-1">
             <label className="text-[10px] font-bold uppercase text-[#8C7E6E]">Line Supervisor</label>
             <input

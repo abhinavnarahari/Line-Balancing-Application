@@ -6,6 +6,7 @@ import { LoginPage } from "../pages/auth/LoginPage";
 import { ProtectedRoute } from "../features/auth/ProtectedRoute";
 import { PLANNER_ROLES, defaultRouteFor } from "../features/auth/types";
 import { useAuth } from "../features/auth/AuthContext";
+import { readLastPage } from "../features/auth/lastPage";
 
 // Masters
 const ShiftsPage = lazy(() => import("../pages/shifts/ShiftsPage").then((m) => ({ default: m.ShiftsPage })));
@@ -21,6 +22,9 @@ const UsersPage = lazy(() => import("../pages/settings/UsersPage").then((m) => (
 // Industrial Engineering & Planning
 const CapacityPlanningPage = lazy(() => import("../pages/planning/CapacityPlanningPage").then((m) => ({ default: m.CapacityPlanningPage })));
 const LineDesignPage = lazy(() => import("../pages/planning/LineDesignPage").then((m) => ({ default: m.LineDesignPage })));
+const MonthlyPlanningPage = lazy(() => import("../pages/planning/MonthlyPlanningPage").then((m) => ({ default: m.MonthlyPlanningPage })));
+const DayEndOutputPage = lazy(() => import("../pages/planning/DayEndOutputPage").then((m) => ({ default: m.DayEndOutputPage })));
+const JobOrdersPage = lazy(() => import("../pages/planning/JobOrdersPage").then((m) => ({ default: m.JobOrdersPage })));
 const LineBalancePage = lazy(() => import("../pages/line-balance/LineBalancePage").then((m) => ({ default: m.LineBalancePage })));
 const OperatorPlacementPage = lazy(() => import("../pages/line-balance/OperatorPlacementPage").then((m) => ({ default: m.OperatorPlacementPage })));
 const ProductionMonitoringPage = lazy(() => import("../pages/line-balance/ProductionMonitoringPage").then((m) => ({ default: m.ProductionMonitoringPage })));
@@ -46,6 +50,13 @@ function RoleHome() {
   return <Navigate to={user ? defaultRouteFor(user.role) : "/login"} replace />;
 }
 
+/** The app's main address: back to the page the user last had open, else their role's home page. */
+function StartPage() {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={readLastPage(user.id) ?? defaultRouteFor(user.role)} replace />;
+}
+
 export const router = createBrowserRouter([
   // Public Authentication Route
   {
@@ -63,7 +74,7 @@ export const router = createBrowserRouter([
     ),
     children: [
       // Dashboards
-      { index: true, element: <OverallDashboardPage /> },
+      { index: true, element: <StartPage /> },
       { path: "overall-dashboard", element: <OverallDashboardPage /> },
       { path: "plant-dashboard",   element: <PlantDashboardPage /> },
       { path: "line-dashboard",    element: <LineDashboardPage /> },
@@ -111,6 +122,11 @@ export const router = createBrowserRouter([
       { path: "capacity_planning",  element: <ProtectedRoute roles={PLANNER_ROLES}><CapacityPlanningPage /></ProtectedRoute> },
       { path: "line-design",        element: <ProtectedRoute roles={PLANNER_ROLES}><LineDesignPage /></ProtectedRoute> },
       { path: "line_design",        element: <ProtectedRoute roles={PLANNER_ROLES}><LineDesignPage /></ProtectedRoute> },
+
+      // Monthly planning (MRP → line plan → fulfilment); supervisors view it and enter day-end output
+      { path: "monthly-planning",   element: <MonthlyPlanningPage /> },
+      { path: "job-orders",         element: <JobOrdersPage /> },
+      { path: "day-end-output",     element: <DayEndOutputPage /> },
 
       // Multi-Line Optimization & Balancing
       { path: "operator-allocation",     element: <ProtectedRoute roles={PLANNER_ROLES}><OperatorAllocationPage /></ProtectedRoute> },
